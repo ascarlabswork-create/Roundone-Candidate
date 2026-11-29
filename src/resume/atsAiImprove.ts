@@ -1,5 +1,10 @@
 import { RESUME_AI_FUNCTION, RESUME_AI_TIMEOUT_MS, RESUME_TEXT_MAX } from './aiModel.ts'
-import { formatResumeWithTemplate, parseResumeForTemplate, type AtsTemplateId } from './atsTemplates.ts'
+import {
+  contentTemplateId,
+  formatResumeWithTemplate,
+  parseResumeForTemplate,
+  type AtsTemplateId,
+} from './atsTemplates.ts'
 
 export const ATS_AI_IMPROVE_MODE = 'ats_improve'
 
@@ -88,7 +93,9 @@ function buildCleanResume(parts: {
   const educationBlock =
     parts.education.length > 0 ? parts.education.map((line) => `• ${line}`).join('\n') : '• Degree, school, year'
 
-  if (parts.templateId === 'compact') {
+  const contentId = contentTemplateId(parts.templateId)
+
+  if (contentId === 'compact') {
     return [
       parts.name,
       parts.contact,
@@ -107,7 +114,7 @@ function buildCleanResume(parts: {
     ].join('\n')
   }
 
-  if (parts.templateId === 'impact' || parts.impactFirst) {
+  if (contentId === 'impact' || parts.impactFirst) {
     const impact =
       parts.experience
         .filter((line) => /\d|%|users|latency|cost|saved|improved|reduced|increased/i.test(line))
@@ -281,4 +288,125 @@ export async function requestAtsAiImprove(input: AtsAiImproveInput): Promise<Ats
   const local = improveResumeLocally(input)
   if (local.text.trim().length < 80) return { ok: false, reason: 'unavailable' }
   return { ok: true, text: local.text, source: 'local', coachingNotes: local.coachingNotes }
+}
+
+export type AtsSectionImproveInput = {
+  sectionTitle: string
+  sectionBody: string
+  jobDescription: string
+  matchedSkills?: string[]
+  missingSkills?: string[]
+}
+
+export type AtsSectionImproveOutcome =
+  | { ok: true; text: string; source: 'ai' | 'local' }
+  | { ok: false; reason: 'unavailable' | 'empty' }
+
+function improveSectionLocally(input: AtsSectionImproveInput): string {
+  const title = input.sectionTitle.trim()
+  const body = input.sectionBody.trim()
+  const jd = input.jobDescription.trim()
+  const matched = (input.matchedSkills ?? []).filter(Boolean)
+  const missing = (input.missingSkills ?? []).filter(Boolean)
+  const lines = body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  if (/summary|profile|about/i.test(title)) {
+    const strengths = matched.slice(0, 4).join(', ')
+    const gapsHint = missing.slice(0, 2).join(' and ')
+    const base = lines.map(polishBullet).filter(Boolean).join(' ')
+    if (!jd) return base || body
+    return [
+      polishBullet(base) || 'Results-focused engineer with hands-on delivery across production systems.',
+      strengths ? `Strengths aligned to this role include ${strengths}.` : null,
+      gapsHint
+        ? `Ready to deepen evidence for ${gapsHint} with concrete project bullets.`
+        : 'Open to applying transferable strengths to this role’s stack.',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  if (/skills|technologies|tech stack|tools/i.test(title)) {
+    const fromBody = body
+      .split(/[,·|\n]/)
+      .map((item) => item.replace(/^[-*•]\s*/, '').trim())
+      .filter(Boolean)
+    const ordered = [
+      ...matched,
+      ...fromBody.filter((skill) => !matched.some((item) => item.toLowerCase() === skill.toLowerCase())),
+    ].slice(0, 22)
+    if (missing.length > 0) {
+      return [
+        `Target keywords for this JD (add only with real evidence): ${missing.slice(0, 6).join(', ')}`,
+        `Skills on resume: ${ordered.join(', ') || 'Add technical skills'}`,
+      ].join('\n')
+    }
+    return ordered.join(', ') || body
+  }
+
+  if (/experience|impact|project/i.test(title)) {
+    const ranked = [...lines].sort(
+      (a, b) => bulletRelevance(b, jd, matched) - bulletRelevance(a, jd, matched),
+    )
+    return ranked
+      .map((line) => {
+        const polished = polishBullet(line)
+        return polished ? `• ${polished}` : ''
+      })
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  return lines
+    .map((line) => {
+      const polished = polishBullet(line)
+      if (!polished) return ''
+      return /^[-*•]/.test(line) || /education|certification/i.test(title) ? `• ${polished}` : polished
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+async function requestRemoteSectionImprove(input: AtsSectionImproveInput): Promise<string | null> {
+  try {
+    const { supabase } = await import('../lib/supabase.ts')
+    const invoke = supabase.functions.invoke(RESUME_AI_FUNCTION, {
+      body: {
+        mode: 'ats_section_improve',
+        section_title: input.sectionTitle.trim().slice(0, 80),
+        section_body: input.sectionBody.trim().slice(0, 4_000),
+        job_description: input.jobDescription.trim().slice(0, 12_000),
+        matched_skills: (input.matchedSkills ?? []).slice(0, 12),
+        missing_skills: (input.missingSkills ?? []).slice(0, 12),
+      },
+    })
+    const { data, error } = await withTimeout(invoke, RESUME_AI_TIMEOUT_MS)
+    if (error || data == null) return null
+    if (typeof data === 'object' && data != null && 'error' in data) return null
+    const text =
+      typeof data === 'object' && data != null && 'improved_text' in data
+        ? String((data as { improved_text?: unknown }).improved_text ?? '')
+        : typeof data === 'object' && data != null && 'section_text' in data
+          ? String((data as { section_text?: unknown }).section_text ?? '')
+          : ''
+    const cleaned = text.trim()
+    return cleaned.length >= 12 ? cleaned.slice(0, 4_000) : null
+  } catch {
+    return null
+  }
+}
+
+/** Rewrite one section toward the JD (remote AI with local fallback). */
+export async function requestAtsSectionImprove(
+  input: AtsSectionImproveInput,
+): Promise<AtsSectionImproveOutcome> {
+  if (!input.sectionBody.trim() && !input.jobDescription.trim()) return { ok: false, reason: 'empty' }
+  const remote = await requestRemoteSectionImprove(input)
+  if (remote) return { ok: true, text: remote, source: 'ai' }
+  const local = improveSectionLocally(input)
+  if (!local.trim()) return { ok: false, reason: 'unavailable' }
+  return { ok: true, text: local, source: 'local' }
 }

@@ -2,35 +2,79 @@ import { extractTechnicalSkillsFromText } from './technicalSkills.ts'
 import { normalizeResumeText } from './atsCheck.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 
-export type AtsTemplateId = 'classic' | 'compact' | 'impact'
+export type AtsTemplateId = 'classic' | 'compact' | 'impact' | 'elegant' | 'crest'
+
+/** Visual layout used in gallery thumbs + live preview (content still ATS-safe text). */
+export type AtsTemplateLayout = 'ivy' | 'double' | 'navy' | 'cream' | 'impact'
 
 export type AtsTemplate = {
   id: AtsTemplateId
   name: string
   blurb: string
   bestFor: string
+  layout: AtsTemplateLayout
+  /** Short social-proof line shown under the gallery card. */
+  peerNote: string
+  featured?: boolean
 }
 
 export const ATS_TEMPLATES: AtsTemplate[] = [
   {
-    id: 'classic',
-    name: 'Classic ATS',
-    blurb: 'Single column, clear headings, parser-friendly order.',
-    bestFor: 'Most job boards and LinkedIn Easy Apply',
+    id: 'compact',
+    name: 'Double Column',
+    blurb: 'Main story on the left; skills and education in a scannable side rail.',
+    bestFor: 'Technical roles with many tools',
+    layout: 'double',
+    peerNote: 'Popular for engineering and DevOps resumes',
+    featured: true,
   },
   {
-    id: 'compact',
-    name: 'Compact skills',
-    blurb: 'Skills block up front, shorter bullets, dense but scannable.',
-    bestFor: 'Technical roles with many tools',
+    id: 'classic',
+    name: 'Ivy League',
+    blurb: 'Single column, classic headings, clean dividers — highly ATS-friendly.',
+    bestFor: 'Most job boards and LinkedIn Easy Apply',
+    layout: 'ivy',
+    peerNote: 'Trusted default for ATS parsers',
+    featured: true,
+  },
+  {
+    id: 'elegant',
+    name: 'Elegant',
+    blurb: 'Split layout with a navy accent column for skills and education.',
+    bestFor: 'Roles where design polish still needs to parse cleanly',
+    layout: 'navy',
+    peerNote: 'Selected often for senior IC profiles',
+    featured: true,
+  },
+  {
+    id: 'crest',
+    name: 'Crest',
+    blurb: 'Warm serif single column with restrained rules and breathing room.',
+    bestFor: 'Consulting, product, and leadership applications',
+    layout: 'cream',
+    peerNote: 'New template',
+    featured: true,
   },
   {
     id: 'impact',
     name: 'Impact first',
     blurb: 'Leads with measurable wins, then roles and skills.',
     bestFor: 'Senior / results-heavy profiles',
+    layout: 'impact',
+    peerNote: 'Best when you have strong metrics',
   },
 ]
+
+export function getAtsTemplate(id: AtsTemplateId) {
+  return ATS_TEMPLATES.find((item) => item.id === id) ?? ATS_TEMPLATES[1]!
+}
+
+/** Map visual templates onto content builders (classic / compact / impact). */
+export function contentTemplateId(id: AtsTemplateId): 'classic' | 'compact' | 'impact' {
+  if (id === 'compact') return 'compact'
+  if (id === 'impact' || id === 'crest') return 'impact'
+  return 'classic'
+}
 
 type ParsedResume = {
   name: string
@@ -275,7 +319,9 @@ export function formatResumeWithTemplate(
         ].join('\n')
       : ''
 
-  if (templateId === 'compact') {
+  const contentId = contentTemplateId(templateId)
+
+  if (contentId === 'compact') {
     return [
       parsed.name,
       contact,
@@ -297,7 +343,7 @@ export function formatResumeWithTemplate(
       .join('\n')
   }
 
-  if (templateId === 'impact') {
+  if (contentId === 'impact') {
     const impact =
       parsed.experience
         .filter((line) => /\d|%|users|latency|cost|saved|improved|reduced|increased/i.test(line))
