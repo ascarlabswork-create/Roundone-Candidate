@@ -229,10 +229,7 @@ export function practiceDrillMatchLabel(type: InterviewType, skills: string[]) {
   return focus.slice(0, 2).join(', ')
 }
 
-/**
- * One drill card per profile skill (plus matching interview-type depth for multi-skill).
- * Different users with different skills see different cards.
- */
+/** One drill card per profile skill — no duplicate cards for the same skill. */
 export function buildSkillDrillCards(skills: string[], targetRole = ''): SkillDrillCard[] {
   const cleaned = skills.map((s) => s.trim()).filter(Boolean)
   if (cleaned.length === 0) return []
@@ -244,36 +241,18 @@ export function buildSkillDrillCards(skills: string[], targetRole = ''): SkillDr
     const primaryType = bestInterviewTypeForSkill(skill)
     if (!primaryType) continue
 
-    const primaryKey = `${skillKey(skill)}:${primaryType}`
-    if (!seen.has(primaryKey)) {
-      seen.add(primaryKey)
-      cards.push({
-        key: primaryKey,
-        skill,
-        type: primaryType,
-        title: skill,
-        matchLabel: skill,
-        recommended: index < 3,
-        drill: personalizePracticeDrill(primaryType, [skill], targetRole),
-      })
-    }
-
-    // Second angle for engineering languages: Technical Round if primary was Coding.
-    if (primaryType === 'Coding') {
-      const techKey = `${skillKey(skill)}:Technical Round`
-      if (!seen.has(techKey) && skillsForInterviewType('Technical Round', [skill]).length > 0) {
-        seen.add(techKey)
-        cards.push({
-          key: techKey,
-          skill,
-          type: 'Technical Round',
-          title: skill,
-          matchLabel: skill,
-          recommended: index < 2,
-          drill: personalizePracticeDrill('Technical Round', [skill], targetRole),
-        })
-      }
-    }
+    const skillId = skillKey(skill)
+    if (seen.has(skillId)) continue
+    seen.add(skillId)
+    cards.push({
+      key: `${skillId}:${primaryType}`,
+      skill,
+      type: primaryType,
+      title: skill,
+      matchLabel: skill,
+      recommended: index < 3,
+      drill: personalizePracticeDrill(primaryType, [skill], targetRole),
+    })
   }
 
   return cards
