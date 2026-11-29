@@ -147,14 +147,79 @@ export function AtsResumePreview({
 
   const paper =
     layout === 'cream'
-      ? 'ats-resume-paper ats-resume-cream mx-auto max-w-3xl px-6 py-7 sm:px-10 sm:py-10'
-      : layout === 'navy' || layout === 'double'
+      ? 'ats-resume-paper ats-resume-cream mx-auto max-w-3xl overflow-hidden shadow-sm'
+      : layout === 'navy' || layout === 'double' || layout === 'modern'
         ? 'ats-resume-paper mx-auto max-w-3xl overflow-hidden bg-white shadow-sm'
-        : 'ats-resume-paper mx-auto max-w-3xl bg-white px-6 py-7 sm:px-10 sm:py-10'
+        : 'ats-resume-paper mx-auto max-w-3xl overflow-hidden bg-white shadow-sm'
 
   let body: ReactNode
 
-  if (layout === 'double' || layout === 'navy') {
+  if (layout === 'modern') {
+    body = (
+      <div>
+        <header className="bg-teal-700 px-6 py-6 text-white sm:px-10">
+          <h3 className="text-2xl font-semibold tracking-tight sm:text-[1.75rem]">{model.name}</h3>
+          {model.contact ? <p className="mt-2 text-xs leading-5 text-teal-50 sm:text-sm">{model.contact}</p> : null}
+        </header>
+        <div className="space-y-5 px-6 py-7 sm:px-10 sm:py-9">
+          {bodySections.map((section) =>
+            sectionBlock(
+              section,
+              'border-b border-teal-200 pb-1 text-[11px] font-bold uppercase tracking-[0.16em] text-teal-900',
+              'mt-2.5 space-y-1.5 text-[13px] leading-6 text-slate-800',
+            ),
+          )}
+        </div>
+      </div>
+    )
+  } else if (layout === 'timeline') {
+    body = (
+      <div className="px-6 py-7 sm:px-10 sm:py-10">
+        <header className="border-b border-slate-300 pb-4">
+          <h3 className="text-2xl font-semibold tracking-tight text-navy-950 sm:text-[1.75rem]">{model.name}</h3>
+          {model.contact ? <p className="mt-2 text-xs leading-5 text-slate-600 sm:text-sm">{model.contact}</p> : null}
+        </header>
+        <div className="mt-6 space-y-5">
+          {bodySections.map((section) => {
+            const isExperience = /experience|impact|project/i.test(section.title)
+            return (
+              <section key={section.title}>
+                <h4 className="border-b border-navy-950/20 pb-1 text-[11px] font-bold uppercase tracking-[0.16em] text-navy-950">
+                  {section.title}
+                </h4>
+                <div
+                  className={cn(
+                    'mt-2.5 space-y-1.5 text-[13px] leading-6 text-slate-800',
+                    isExperience && 'border-l-2 border-sky-400 pl-4',
+                  )}
+                >
+                  {section.lines.map((line) => renderLine(line, section.title))}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      </div>
+    )
+  } else if (layout === 'bold') {
+    body = (
+      <div className="px-6 py-7 sm:px-10 sm:py-10">
+        <header className="border-b-2 border-navy-950 pb-4">
+          <h3 className="text-3xl font-black uppercase tracking-tight text-navy-950 sm:text-[2rem]">{model.name}</h3>
+          {model.contact ? <p className="mt-2 text-xs leading-5 text-slate-600 sm:text-sm">{model.contact}</p> : null}
+        </header>
+        <div className="mt-6 space-y-5">
+          {bodySections.map((section) =>
+            sectionBlock(
+              section,
+              'border-b border-slate-400 pb-1 text-[11px] font-bold uppercase tracking-[0.16em] text-navy-950',
+              'mt-2.5 space-y-1.5 text-[13px] leading-6 text-slate-800',
+            ),
+          )}
+        </div>
+      </div>
+    )
+  } else if (layout === 'double' || layout === 'navy') {
     const { main, side } = splitSidebarSections(bodySections)
     const sideTone = layout === 'navy' ? 'bg-navy-950 text-white' : 'bg-slate-50 text-navy-950'
     const sideHeading =
