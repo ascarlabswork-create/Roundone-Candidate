@@ -24,7 +24,6 @@ import { formatResumeWithTemplate, type AtsTemplateId } from '../resume/atsTempl
 import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
 import { loadAtsStudioPayload, saveAtsStudioPayload } from '../resume/atsStudioStore.ts'
 
-type Mode = 'resume' | 'jd'
 type CategoryId = 'content' | 'sections' | 'ats'
 
 function scoreTone(score: number) {
@@ -55,7 +54,6 @@ function Gauge({ score }: { score: number }) {
 
 export function AtsCheckPage() {
   const navigate = useNavigate()
-  const [mode, setMode] = useState<Mode>('resume')
   const [resumeText, setResumeText] = useState('')
   const [jobText, setJobText] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
@@ -103,7 +101,6 @@ export function AtsCheckPage() {
     if (!saved?.draftText) return
     if (saved.resumeText) setResumeText(saved.resumeText)
     if (saved.jobText) setJobText(saved.jobText)
-    if (saved.mode) setMode(saved.mode)
     if (saved.templateId) setTemplateId(saved.templateId)
     if (saved.draftText) setAiDraft(saved.draftText)
     setInfo('Loaded edits from Resume Studio.')
@@ -132,10 +129,9 @@ export function AtsCheckPage() {
     }
   }
 
-  function runAnalysis(text: string, jd: string, analysisMode: Mode = mode) {
-    const useJd = analysisMode === 'jd'
-    if (useJd && jd.trim().length < 40) {
-      setError('Paste a job description (or switch to Resume only).')
+  function runAnalysis(text: string, jd: string) {
+    if (jd.trim().length < 40) {
+      setError('Paste a job description to tailor your resume.')
       return
     }
 
@@ -153,7 +149,7 @@ export function AtsCheckPage() {
     window.setTimeout(() => {
       if (token !== analysisToken.current) return
       try {
-        const next = buildAtsFullReport(text, useJd ? jd : '', '')
+        const next = buildAtsFullReport(text, jd, '')
         setReport(next)
         setActiveCategory(
           next.jdMatch && next.jdMatch.score < 50
@@ -191,12 +187,12 @@ export function AtsCheckPage() {
         setError(`We need at least ${RESUME_TEXT_MIN} characters of resume text.`)
         return
       }
-      if (mode === 'jd' && jobText.trim().length < 40) {
+      if (jobText.trim().length < 40) {
         setReport(null)
         setError('Resume loaded. Paste the job description, then click Check score.')
         return
       }
-      runAnalysis(clipped, jobText, mode)
+      runAnalysis(clipped, jobText)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not read that file.')
       setReport(null)
@@ -211,29 +207,16 @@ export function AtsCheckPage() {
       setError(`Paste at least ${RESUME_TEXT_MIN} characters, or upload a resume.`)
       return
     }
-    runAnalysis(resumeText, jobText, mode)
-  }
-
-  function switchMode(next: Mode) {
-    setMode(next)
-    setError('')
-    setInfo('')
-    setAiDraft('')
-    if (resumeText.trim().length < RESUME_TEXT_MIN) return
-    if (next === 'jd' && jobText.trim().length < 40) {
-      setReport(null)
-      return
-    }
-    runAnalysis(resumeText, jobText, next)
+    runAnalysis(resumeText, jobText)
   }
 
   function onJobTextChange(value: string) {
     setJobText(value)
-    if (mode !== 'jd' || resumeText.trim().length < RESUME_TEXT_MIN) return
+    if (resumeText.trim().length < RESUME_TEXT_MIN) return
     if (jdDebounce.current) clearTimeout(jdDebounce.current)
     if (value.trim().length < 40) return
     jdDebounce.current = setTimeout(() => {
-      runAnalysis(resumeText, value, 'jd')
+      runAnalysis(resumeText, value)
     }, 700)
   }
 
@@ -246,7 +229,7 @@ export function AtsCheckPage() {
     saveAtsStudioPayload({
       resumeText,
       jobText,
-      mode,
+      mode: 'jd',
       templateId,
       draftText: draft,
       aiDraft: aiDraft || undefined,
@@ -279,7 +262,7 @@ export function AtsCheckPage() {
     try {
       const outcome = await requestAtsAiImprove({
         resumeText,
-        jobDescription: mode === 'jd' ? jobText : '',
+        jobDescription: jobText,
         templateId,
         matchedSkills: report.jdMatch?.matchedSkills ?? [],
         missingSkills: report.jdMatch?.missingSkills ?? [],
@@ -324,7 +307,7 @@ export function AtsCheckPage() {
               Score, tailor, then improve with AI
             </h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
-              Upload a resume for readiness scoring. In Resume + JD mode we rebuild toward the job. Spend AI credits for a deeper rewrite
+              Upload a resume and paste a job description to score fit and rebuild toward the role. Spend AI credits for a deeper rewrite
               after analysis.
             </p>
           </div>
@@ -334,29 +317,6 @@ export function AtsCheckPage() {
           </div>
         </div>
       </section>
-
-      <div className="ats-fade-up mx-auto mt-6 max-w-6xl px-4 sm:px-6">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-          <button
-            type="button"
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-              mode === 'resume' ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-            }`}
-            onClick={() => switchMode('resume')}
-          >
-            Resume only
-          </button>
-          <button
-            type="button"
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-              mode === 'jd' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-            }`}
-            onClick={() => switchMode('jd')}
-          >
-            Resume + JD tailor
-          </button>
-        </div>
-      </div>
 
       <div className="mx-auto mt-6 grid max-w-6xl gap-6 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="space-y-5">
@@ -422,19 +382,17 @@ export function AtsCheckPage() {
               />
             </div>
 
-            {mode === 'jd' ? (
-              <div className="mt-4">
-                <FieldLabel htmlFor="ats-jd">Job description</FieldLabel>
-                <TextArea
-                  id="ats-jd"
-                  className="min-h-28"
-                  value={jobText}
-                  disabled={busy || analyzing || improving}
-                  onChange={(event) => onJobTextChange(event.target.value.slice(0, 12_000))}
-                  placeholder="Paste the JD to tailor missing skills into the improved template."
-                />
-              </div>
-            ) : null}
+            <div className="mt-4">
+              <FieldLabel htmlFor="ats-jd">Job description</FieldLabel>
+              <TextArea
+                id="ats-jd"
+                className="min-h-28"
+                value={jobText}
+                disabled={busy || analyzing || improving}
+                onChange={(event) => onJobTextChange(event.target.value.slice(0, 12_000))}
+                placeholder="Paste the JD to tailor missing skills into the improved template."
+              />
+            </div>
 
             {error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}
             {info ? <p className="mt-3 text-sm text-emerald-800">{info}</p> : null}
@@ -626,13 +584,11 @@ export function AtsCheckPage() {
                         Resume skills →
                       </Button>
                     </Link>
-                    {mode === 'jd' ? (
-                      <Link to="/candidate/job-match">
-                        <Button type="button" variant="outline">
-                          Find interviewers →
-                        </Button>
-                      </Link>
-                    ) : null}
+                    <Link to="/candidate/job-match">
+                      <Button type="button" variant="outline">
+                        Find interviewers →
+                      </Button>
+                    </Link>
                   </div>
                   {aiDraft ? (
                     <p className="mt-3 text-xs text-emerald-800">
@@ -693,9 +649,7 @@ export function AtsCheckPage() {
             </div>
             <p className="mt-3 text-xs text-slate-600">
               {improving
-                ? mode === 'jd'
-                  ? 'Rewriting toward the JD: summary, prioritized bullets, and honest skill gaps.'
-                  : 'Polishing structure, bullets, and keyword clarity for ATS parsers.'
+                ? 'Rewriting toward the JD: summary, prioritized bullets, and honest skill gaps.'
                 : 'Scoring job fit vs the JD, then sections and readability — then building your tailored draft.'}
             </p>
           </div>
