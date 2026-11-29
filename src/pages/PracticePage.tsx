@@ -5,6 +5,7 @@ import { Button } from '../components/ui/Button.tsx'
 import { Badge, Card, FieldLabel, PageHeader, TextArea } from '../components/ui/primitives.tsx'
 import { getPracticeProgress } from '../services/practiceProgress.ts'
 import {
+  PRACTICE_DRILLS,
   coverageForAnswer,
   isAttemptedAnswer,
   practiceTypeFromSlug,
@@ -14,8 +15,8 @@ import {
 } from '../data/practiceDrills.ts'
 import type { InterviewType } from '../data/catalogs.ts'
 import {
+  buildSkillDrillCards,
   personalizePracticeDrill,
-  practiceDrillMatchLabel,
   rankInterviewTypesForSkills,
 } from '../practice/personalizeDrills.ts'
 import {
@@ -132,6 +133,8 @@ function mockInterviewPath(profile: PracticeProfile | null) {
 }
 
 function PracticeSessionLoader({ type }: { type: InterviewType }) {
+  const [params] = useSearchParams()
+  const focusSkill = (params.get('skill') ?? '').trim()
   const [drill, setDrill] = useState<PracticeDrill | null>(null)
 
   useEffect(() => {
@@ -139,15 +142,24 @@ function PracticeSessionLoader({ type }: { type: InterviewType }) {
     void loadPracticeProfile()
       .then((profile) => {
         if (cancelled) return
-        setDrill(personalizePracticeDrill(type, profile.skills, profile.targetRole))
+        const skills = focusSkill
+          ? [focusSkill, ...profile.skills.filter((s) => s.toLowerCase() !== focusSkill.toLowerCase())]
+          : profile.skills
+        setDrill(personalizePracticeDrill(type, skills, profile.targetRole))
       })
       .catch(() => {
-        if (!cancelled) setDrill(personalizePracticeDrill(type, [], ''))
+        if (!cancelled) {
+          setDrill(
+            focusSkill
+              ? personalizePracticeDrill(type, [focusSkill], '')
+              : personalizePracticeDrill(type, [], ''),
+          )
+        }
       })
     return () => {
       cancelled = true
     }
-  }, [type])
+  }, [type, focusSkill])
 
   if (!drill) {
     return (
@@ -157,7 +169,7 @@ function PracticeSessionLoader({ type }: { type: InterviewType }) {
     )
   }
 
-  return <PracticeSession key={`${type}-${drill.summary}`} drill={drill} />
+  return <PracticeSession key={`${type}-${focusSkill}-${drill.summary}`} drill={drill} />
 }
 
 function PracticeHub() {
@@ -186,14 +198,20 @@ function PracticeHub() {
     }
   }, [])
 
-  const rankedTypes = useMemo(() => {
+  const skillCards = useMemo(
+    () => buildSkillDrillCards(profile?.skills ?? [], profile?.targetRole ?? ''),
+    [profile],
+  )
+
+  const catalogTypes = useMemo(() => {
+    if (skillCards.length > 0) return [] as InterviewType[]
     const ranked = rankInterviewTypesForSkills(profile?.skills ?? [])
     const preferred = profile?.preferredType
     if (!preferred) return ranked
     const preferredMatch = ranked.find((type) => type.toLowerCase() === preferred.toLowerCase())
     if (!preferredMatch) return ranked
     return [preferredMatch, ...ranked.filter((type) => type !== preferredMatch)]
-  }, [profile])
+  }, [profile, skillCards.length])
 
   const skillPreview = (profile?.skills ?? []).slice(0, 4)
   const hasSkills = skillPreview.length > 0
@@ -283,48 +301,82 @@ function PracticeHub() {
           </div>
           <p className="mt-1 text-sm text-slate-600">
             {hasSkills
-              ? 'Ordered for your skills — prompts ask you to use them in the answers.'
+              ? 'Each drill is built from your profile skills — different users see different sets.'
               : 'Fast reps by interview type — notes, checklist, and recap included.'}
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {rankedTypes.map((type, index) => {
-              const drill = personalizePracticeDrill(type, profile?.skills ?? [], profile?.targetRole ?? '')
-              const matchLabel = practiceDrillMatchLabel(type, profile?.skills ?? [])
-              const saved = readSessionJson<SavedPractice | null>(storageKey(type), null)
-              const inProgress = Boolean(saved?.started && !saved.done)
-              const recommended = hasSkills && index < 2 && Boolean(matchLabel)
-              return (
-                <div
-                  key={type}
-                  className={`practice-drill-tile flex flex-col rounded-xl border p-4 transition hover:border-coral-200 hover:bg-white ${
-                    recommended ? 'border-coral-200 bg-orange-50/40' : 'border-slate-100 bg-slate-50/50'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-semibold text-navy-950">{type}</h3>
-                    <Badge tone={inProgress || recommended ? 'violet' : 'blue'}>
-                      {inProgress ? 'Resume' : recommended ? 'For you' : `${drill.durationMin} min`}
-                    </Badge>
-                  </div>
-                  {matchLabel ? (
-                    <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-coral-800">
-                      Matches {matchLabel}
-                    </p>
-                  ) : null}
-                  <p className="mt-2 flex-1 text-xs leading-5 text-slate-600 line-clamp-2">{drill.summary}</p>
-                  <Button
-                    className="mt-3"
-                    size="sm"
-                    fullWidth
-                    variant={inProgress || recommended ? 'primary' : 'outline'}
-                    onClick={() => navigate(`/candidate/practice/${practiceTypeSlug(type)}?start=1`)}
-                  >
-                    {inProgress ? 'Resume drill' : 'Start drill'}
-                  </Button>
-                </div>
-              )
-            })}
+            {skillCards.length > 0
+              ? skillCards.map((card) => {
+                  const saved = readSessionJson<SavedPractice | null>(storageKey(card.type), null)
+                  const inProgress = Boolean(saved?.started && !saved.done)
+                  const href = `/candidate/practice/${practiceTypeSlug(card.type)}?start=1&skill=${encodeURIComponent(card.skill)}`
+                  return (
+                    <div
+                      key={card.key}
+                      className={`practice-drill-tile flex flex-col rounded-xl border p-4 transition hover:border-coral-200 hover:bg-white ${
+                        card.recommended ? 'border-coral-200 bg-orange-50/40' : 'border-slate-100 bg-slate-50/50'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-semibold text-navy-950">{card.title}</h3>
+                        <Badge tone={inProgress || card.recommended ? 'violet' : 'blue'}>
+                          {inProgress ? 'Resume' : card.recommended ? 'For you' : `${card.drill.durationMin} min`}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-coral-800">
+                        {card.type} · matches {card.matchLabel}
+                      </p>
+                      <p className="mt-2 flex-1 text-xs leading-5 text-slate-600 line-clamp-2">{card.drill.summary}</p>
+                      <Button
+                        className="mt-3"
+                        size="sm"
+                        fullWidth
+                        variant={inProgress || card.recommended ? 'primary' : 'outline'}
+                        onClick={() => navigate(href)}
+                      >
+                        {inProgress ? 'Resume drill' : 'Start drill'}
+                      </Button>
+                    </div>
+                  )
+                })
+              : catalogTypes.map((type) => {
+                  const drill = PRACTICE_DRILLS[type]
+                  const saved = readSessionJson<SavedPractice | null>(storageKey(type), null)
+                  const inProgress = Boolean(saved?.started && !saved.done)
+                  return (
+                    <div
+                      key={type}
+                      className="practice-drill-tile flex flex-col rounded-xl border border-slate-100 bg-slate-50/50 p-4 transition hover:border-coral-200 hover:bg-white"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-semibold text-navy-950">{type}</h3>
+                        <Badge tone={inProgress ? 'violet' : 'blue'}>
+                          {inProgress ? 'Resume' : `${drill.durationMin} min`}
+                        </Badge>
+                      </div>
+                      <p className="mt-2 flex-1 text-xs leading-5 text-slate-600 line-clamp-2">{drill.summary}</p>
+                      <Button
+                        className="mt-3"
+                        size="sm"
+                        fullWidth
+                        variant={inProgress ? 'primary' : 'outline'}
+                        onClick={() => navigate(`/candidate/practice/${practiceTypeSlug(type)}?start=1`)}
+                      >
+                        {inProgress ? 'Resume drill' : 'Start drill'}
+                      </Button>
+                    </div>
+                  )
+                })}
           </div>
+          {skillCards.length > 0 ? (
+            <p className="mt-3 text-xs text-slate-500">
+              Showing drills for your skills only. Add more skills on{' '}
+              <Link to="/candidate/welcome" className="font-medium text-coral-800 underline underline-offset-2">
+                your profile
+              </Link>{' '}
+              to unlock more.
+            </p>
+          ) : null}
         </Card>
       </FadeIn>
 
