@@ -1104,6 +1104,22 @@
   transform: translateY(-2px);
 }
 
+.ats-template-gallery-card {
+  transition:
+    transform 0.22s ease,
+    box-shadow 0.22s ease,
+    border-color 0.2s ease;
+}
+
+.ats-resume-cream {
+  background: #f7f3ea;
+}
+
+.ats-resume-cream .ats-resume-paper,
+.ats-resume-paper.ats-resume-cream {
+  background: #f7f3ea;
+}
+
 .ats-draft-pane {
   animation: ats-panel-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }

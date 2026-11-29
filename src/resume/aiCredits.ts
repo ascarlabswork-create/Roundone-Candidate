@@ -1,6 +1,8 @@
 /** Client-side AI credit wallet for resume/ATS features (per browser until server metering ships). */
 
 export const ATS_AI_IMPROVE_COST = 2
+/** Cost to rewrite a single resume section toward the JD. */
+export const ATS_AI_SECTION_COST = 1
 export const RESUME_SKILL_PLAN_COST = 1
 export const STARTING_AI_CREDITS = 10
 

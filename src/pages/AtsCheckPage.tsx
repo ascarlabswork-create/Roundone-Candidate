@@ -567,7 +567,7 @@ export function AtsCheckPage() {
                   <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
                     <Button type="button" onClick={() => openStudio()} className="ats-cta-glow">
                       <LayoutTemplate className="h-4 w-4" />
-                      Browse templates & edit sections
+                      Browse templates & edit with AI
                     </Button>
                     <Button
                       type="button"
