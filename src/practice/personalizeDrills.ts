@@ -10,6 +10,8 @@ const TYPE_SKILL_HINTS: Record<InterviewType, string[]> = {
     'typescript',
     'c++',
     'c#',
+    'csharp',
+    '.net',
     'golang',
     'go',
     'rust',
@@ -80,7 +82,34 @@ const TYPE_SKILL_HINTS: Record<InterviewType, string[]> = {
     'sap',
     'odata',
     'rest',
+    'python',
+    'java',
+    'javascript',
+    'typescript',
+    'c++',
+    'c#',
+    'csharp',
+    '.net',
+    'golang',
+    'go',
+    'rust',
+    'kotlin',
+    'swift',
+    'node',
+    'react',
+    'abap',
+    'sql',
   ],
+}
+
+export type SkillDrillCard = {
+  key: string
+  skill: string
+  type: InterviewType
+  title: string
+  matchLabel: string
+  recommended: boolean
+  drill: PracticeDrill
 }
 
 function skillKey(skill: string) {
@@ -98,9 +127,9 @@ export function skillsForInterviewType(type: InterviewType, skills: string[]) {
   return skills.filter((skill) => hints.some((hint) => skillMatchesHint(skill, hint))).slice(0, 4)
 }
 
+/** Hint-only affinity — no baseline boosts that fake-match every skill. */
 export function interviewTypeAffinity(type: InterviewType, skills: string[]) {
   if (skills.length === 0) {
-    // Keep a stable default order when the profile has no skills yet.
     return INTERVIEW_TYPES.length - INTERVIEW_TYPES.indexOf(type)
   }
   let score = 0
@@ -109,18 +138,38 @@ export function interviewTypeAffinity(type: InterviewType, skills: string[]) {
       score += hint.length >= 5 ? 3 : 2
     }
   }
-  if (type === 'Technical Round' && skills.length > 0) score += 1
-  if (type === 'Behavioral') score += 0.5
   return score
 }
 
-/** Highest-affinity interview types first, then the rest of the catalog. */
 export function rankInterviewTypesForSkills(skills: string[]): InterviewType[] {
   return [...INTERVIEW_TYPES].sort((a, b) => {
     const diff = interviewTypeAffinity(b, skills) - interviewTypeAffinity(a, skills)
     if (diff !== 0) return diff
     return INTERVIEW_TYPES.indexOf(a) - INTERVIEW_TYPES.indexOf(b)
   })
+}
+
+/** Interview types that actually match this candidate's skills (no forced C#→ML). */
+export function matchedInterviewTypes(skills: string[]): InterviewType[] {
+  if (skills.length === 0) return [...INTERVIEW_TYPES]
+  return rankInterviewTypesForSkills(skills).filter((type) => skillsForInterviewType(type, skills).length > 0)
+}
+
+export function bestInterviewTypeForSkill(skill: string): InterviewType | null {
+  let best: InterviewType | null = null
+  let bestScore = 0
+  for (const type of INTERVIEW_TYPES) {
+    if (skillsForInterviewType(type, [skill]).length === 0) continue
+    const score = interviewTypeAffinity(type, [skill])
+    // Prefer Coding over Technical Round when both match a language skill.
+    const tieBreak = type === 'Coding' ? 0.5 : type === 'Technical Round' ? -0.25 : 0
+    const adjusted = score + tieBreak
+    if (adjusted > bestScore) {
+      bestScore = adjusted
+      best = type
+    }
+  }
+  return best
 }
 
 function personalizeQuestion(
@@ -132,17 +181,26 @@ function personalizeQuestion(
   if (focusSkills.length === 0) return question
   const focus = focusSkills.slice(0, 3).join(', ')
   const roleBit = targetRole.trim() ? ` for a ${targetRole.trim()} role` : ''
+  const primary = focusSkills[0]
   const grounding =
     index === 0
       ? `\n\nGround your answer in your experience with ${focus}${roleBit}. Prefer concrete examples from projects where you used these skills.`
       : `\n\nWhere it helps, connect the answer to ${focus}.`
+  const starterCode =
+    question.kind === 'coding' && primary
+      ? `// Prefer ${primary} (or note the language you use)\n${question.starterCode ?? ''}`
+      : question.starterCode
   return {
     ...question,
     prompt: `${question.prompt}${grounding}`,
+    starterCode,
   }
 }
 
-/** Clone a catalog drill and ground prompts in this candidate's skills/role. */
+/**
+ * Personalize only when the type truly matches the given skills.
+ * Unrelated types stay generic — never claim “Uses your C#” on ML/Product/etc.
+ */
 export function personalizePracticeDrill(
   type: InterviewType,
   skills: string[],
@@ -150,22 +208,17 @@ export function personalizePracticeDrill(
 ): PracticeDrill {
   const base = PRACTICE_DRILLS[type]
   const focus = skillsForInterviewType(type, skills)
-  const fallbackFocus = focus.length > 0 ? focus : skills.slice(0, 3)
-  if (fallbackFocus.length === 0) return base
+  if (focus.length === 0) return base
 
-  const summaryFocus = focus.length > 0 ? focus : fallbackFocus
   return {
     ...base,
-    summary:
-      focus.length > 0
-        ? `Built around your ${summaryFocus.join(', ')} skills. ${base.summary}`
-        : `Uses your profile skills (${summaryFocus.join(', ')}) inside a ${type} drill. ${base.summary}`,
+    summary: `Built around your ${focus.join(', ')} skills. ${base.summary}`,
     checklist: [
-      `Use ${summaryFocus[0]} in at least one answer`,
+      `Use ${focus[0]} in at least one answer`,
       ...base.checklist.filter((item) => !/use /i.test(item)).slice(0, 3),
     ],
     questions: base.questions.map((question, index) =>
-      personalizeQuestion(question, fallbackFocus, targetRole, index),
+      personalizeQuestion(question, focus, targetRole, index),
     ),
   }
 }
@@ -174,4 +227,54 @@ export function practiceDrillMatchLabel(type: InterviewType, skills: string[]) {
   const focus = skillsForInterviewType(type, skills)
   if (focus.length === 0) return null
   return focus.slice(0, 2).join(', ')
+}
+
+/**
+ * One drill card per profile skill (plus matching interview-type depth for multi-skill).
+ * Different users with different skills see different cards.
+ */
+export function buildSkillDrillCards(skills: string[], targetRole = ''): SkillDrillCard[] {
+  const cleaned = skills.map((s) => s.trim()).filter(Boolean)
+  if (cleaned.length === 0) return []
+
+  const cards: SkillDrillCard[] = []
+  const seen = new Set<string>()
+
+  for (const [index, skill] of cleaned.slice(0, 6).entries()) {
+    const primaryType = bestInterviewTypeForSkill(skill)
+    if (!primaryType) continue
+
+    const primaryKey = `${skillKey(skill)}:${primaryType}`
+    if (!seen.has(primaryKey)) {
+      seen.add(primaryKey)
+      cards.push({
+        key: primaryKey,
+        skill,
+        type: primaryType,
+        title: skill,
+        matchLabel: skill,
+        recommended: index < 3,
+        drill: personalizePracticeDrill(primaryType, [skill], targetRole),
+      })
+    }
+
+    // Second angle for engineering languages: Technical Round if primary was Coding.
+    if (primaryType === 'Coding') {
+      const techKey = `${skillKey(skill)}:Technical Round`
+      if (!seen.has(techKey) && skillsForInterviewType('Technical Round', [skill]).length > 0) {
+        seen.add(techKey)
+        cards.push({
+          key: techKey,
+          skill,
+          type: 'Technical Round',
+          title: skill,
+          matchLabel: skill,
+          recommended: index < 2,
+          drill: personalizePracticeDrill('Technical Round', [skill], targetRole),
+        })
+      }
+    }
+  }
+
+  return cards
 }
