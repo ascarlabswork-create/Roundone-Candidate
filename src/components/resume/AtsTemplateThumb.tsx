@@ -60,13 +60,13 @@ function LayoutPreview({ layout }: { layout: AtsTemplateLayout }) {
 
   if (layout === 'cream') {
     return (
-      <div className="flex h-full flex-col items-center gap-2 bg-[#f7f3ea] p-2.5">
-        <div className="h-2.5 w-20 rounded-full bg-[#5c4a32]/ />
-        <div className="h-px w-full bg-[#d6cbb8]" />
+      <div className="flex h-full flex-col items-center gap-2 p-2.5" style={{ background: '#f7f3ea' }}>
+        <div className="h-2.5 w-20 rounded-full" style={{ background: '#5c4a32' }} />
+        <div className="h-px w-full" style={{ background: '#d6cbb8' }} />
         <div className="w-full space-y-2">
-          <div className="mx-auto h-1 w-12 rounded bg-[#8a7355]" />
+          <div className="mx-auto h-1 w-12 rounded" style={{ background: '#8a7355' }} />
           <MiniLines count={3} tone="ink" />
-          <div className="mx-auto h-1 w-10 rounded bg-[#8a7355]" />
+          <div className="mx-auto h-1 w-10 rounded" style={{ background: '#8a7355' }} />
           <MiniLines count={4} tone="ink" />
         </div>
       </div>
@@ -90,7 +90,7 @@ function LayoutPreview({ layout }: { layout: AtsTemplateLayout }) {
   // ivy
   return (
     <div className="flex h-full flex-col items-center gap-2 p-2.5">
-      <div className="h-2.5 w-18 rounded-full bg-navy-950" style={{ width: '4.5rem' }} />
+      <div className="h-2.5 rounded-full bg-navy-950" style={{ width: '4.5rem' }} />
       <div className="h-1 w-24 rounded bg-slate-300" />
       <div className="h-px w-full bg-slate-300" />
       <div className="w-full space-y-2 pt-1">
