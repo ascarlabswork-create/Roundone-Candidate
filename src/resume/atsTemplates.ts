@@ -2,10 +2,18 @@ import { extractTechnicalSkillsFromText } from './technicalSkills.ts'
 import { normalizeResumeText } from './atsCheck.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 
-export type AtsTemplateId = 'classic' | 'compact' | 'impact' | 'elegant' | 'crest'
+export type AtsTemplateId =
+  | 'classic'
+  | 'compact'
+  | 'impact'
+  | 'elegant'
+  | 'crest'
+  | 'modern'
+  | 'timeline'
+  | 'bold'
 
 /** Visual layout used in gallery thumbs + live preview (content still ATS-safe text). */
-export type AtsTemplateLayout = 'ivy' | 'double' | 'navy' | 'cream' | 'impact'
+export type AtsTemplateLayout = 'ivy' | 'double' | 'navy' | 'cream' | 'impact' | 'modern' | 'timeline' | 'bold'
 
 export type AtsTemplate = {
   id: AtsTemplateId
@@ -62,6 +70,34 @@ export const ATS_TEMPLATES: AtsTemplate[] = [
     bestFor: 'Senior / results-heavy profiles',
     layout: 'impact',
     peerNote: 'Best when you have strong metrics',
+    featured: true,
+  },
+  {
+    id: 'modern',
+    name: 'Modern',
+    blurb: 'Teal accent header with clear section labels and dense, readable body copy.',
+    bestFor: 'Product and full-stack applications',
+    layout: 'modern',
+    peerNote: 'Clean look for mid-level IC roles',
+    featured: true,
+  },
+  {
+    id: 'timeline',
+    name: 'Timeline',
+    blurb: 'Experience stacked with a left accent rail so roles read chronologically.',
+    bestFor: 'Career-progression heavy profiles',
+    layout: 'timeline',
+    peerNote: 'Highlights role progression clearly',
+    featured: true,
+  },
+  {
+    id: 'bold',
+    name: 'Bold Header',
+    blurb: 'Strong left-aligned name block, then tight sections for scanners and ATS.',
+    bestFor: 'Leadership and manager applications',
+    layout: 'bold',
+    peerNote: 'Stands out without breaking ATS',
+    featured: true,
   },
 ]
 
@@ -71,8 +107,8 @@ export function getAtsTemplate(id: AtsTemplateId) {
 
 /** Map visual templates onto content builders (classic / compact / impact). */
 export function contentTemplateId(id: AtsTemplateId): 'classic' | 'compact' | 'impact' {
-  if (id === 'compact') return 'compact'
-  if (id === 'impact' || id === 'crest') return 'impact'
+  if (id === 'compact' || id === 'modern') return 'compact'
+  if (id === 'impact' || id === 'crest' || id === 'timeline') return 'impact'
   return 'classic'
 }
 

@@ -79,7 +79,7 @@ export function AtsResumeStudioPage() {
   }, [model.sections])
 
   const galleryTemplates = useMemo(
-    () => ATS_TEMPLATES.filter((template) => template.featured).slice(0, 4),
+    () => ATS_TEMPLATES.filter((template) => template.featured),
     [],
   )
 
@@ -324,7 +324,7 @@ export function AtsResumeStudioPage() {
               ) : null}
             </div>
 
-            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {galleryTemplates.map((template) => (
                 <AtsTemplateThumb
                   key={template.id}
