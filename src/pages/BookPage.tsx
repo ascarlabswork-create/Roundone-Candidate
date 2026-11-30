@@ -466,18 +466,9 @@ export function BookPage() {
                 <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-navy-950">
                   {formatTimezoneLabel(displayTimeZone)}
                 </p>
-                <p className="mt-2 text-xs text-slate-500">
-                  Detected automatically. Open times are shown in this timezone
-                  {header.timezone ? `, converted from the interviewer's ${formatTimezoneLabel(header.timezone)}` : ''}.
-                </p>
               </div>
               <p className="mt-4 text-sm text-slate-600">Duration: {durationMin} min</p>
               <p className="text-sm text-slate-600">Price: {priceLabel}</p>
-              {!service ? (
-                <p className="mt-2 text-xs text-slate-500">
-                  Showing open times from this interviewer&apos;s calendar (no session package published yet).
-                </p>
-              ) : null}
 
               {canLoadSlots && availabilityLoading ? (
                 <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
