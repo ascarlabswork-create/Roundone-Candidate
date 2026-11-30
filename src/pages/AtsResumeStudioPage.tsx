@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -34,6 +34,7 @@ import { requestAtsAiImprove, requestAtsSectionImprove } from '../resume/atsAiIm
 import { RESUME_TEXT_MAX } from '../resume/aiModel.ts'
 import { loadAtsStudioPayload, saveAtsStudioPayload } from '../resume/atsStudioStore.ts'
 import { ATS_TEMPLATES, formatResumeWithTemplate, getAtsTemplate, type AtsTemplateId } from '../resume/atsTemplates.ts'
+import { upsertCandidateResume } from '../services/candidateResumes.ts'
 
 const SECTION_ORDER = ['SUMMARY', 'SKILLS', 'KEY IMPACT', 'EXPERIENCE', 'EDUCATION', 'PROJECTS', 'CERTIFICATIONS']
 
@@ -62,12 +63,19 @@ export function AtsResumeStudioPage() {
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
+  const dbSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (!initial?.resumeText && !initial?.draftText) {
       navigate('/candidate/ats-check', { replace: true })
     }
   }, [initial, navigate])
+
+  useEffect(() => {
+    return () => {
+      if (dbSaveTimer.current) clearTimeout(dbSaveTimer.current)
+    }
+  }, [])
 
   const resumeOnlyText = useMemo(() => {
     const serialized = serializeResumePreview(model)
@@ -93,12 +101,27 @@ export function AtsResumeStudioPage() {
 
   function persist(nextDraft: string, nextTemplate = templateId) {
     if (!initial) return
-    saveAtsStudioPayload({
+    const payload = {
       ...initial,
       templateId: nextTemplate,
       draftText: nextDraft,
       aiDraft: nextDraft,
-    })
+    }
+    saveAtsStudioPayload(payload)
+    if (dbSaveTimer.current) clearTimeout(dbSaveTimer.current)
+    dbSaveTimer.current = setTimeout(() => {
+      void upsertCandidateResume({
+        sourceText: initial.resumeText || nextDraft,
+        draftText: nextDraft,
+        jobText: initial.jobText || '',
+        templateId: nextTemplate,
+        matchedSkills: initial.matchedSkills ?? [],
+        missingSkills: initial.missingSkills ?? [],
+        suggestions: initial.suggestions ?? [],
+      }).catch(() => {
+        /* session already saved */
+      })
+    }, 600)
   }
 
   function applyModel(next: ResumePreviewModel) {
