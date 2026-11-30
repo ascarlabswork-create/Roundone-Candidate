@@ -22,7 +22,6 @@ import {
   type ConfirmStubPaymentResult,
 } from '../services/payments.ts'
 import { candidateAwaitingInterviewerConfirmationCopy } from '../services/interviewSessionModel.ts'
-import { candidateAwaitingInterviewerConfirmationCopy } from '../services/interviewSessionModel.ts'
 import { useBookingDraft } from '../state/booking.tsx'
 
 function civilDateLabel(iso: string, timeZone: string) {
