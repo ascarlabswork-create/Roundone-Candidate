@@ -23,6 +23,7 @@ import { buildAtsFullReport, type AtsFullReport, type AtsIssue } from '../resume
 import { formatResumeWithTemplate, type AtsTemplateId } from '../resume/atsTemplates.ts'
 import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
 import { loadAtsStudioPayload, saveAtsStudioPayload } from '../resume/atsStudioStore.ts'
+import { getCandidateResume, upsertCandidateResume } from '../services/candidateResumes.ts'
 
 type CategoryId = 'content' | 'sections' | 'ats'
 
@@ -97,13 +98,43 @@ export function AtsCheckPage() {
   const headlineGrade = report?.fitGrade ?? report?.readiness.grade ?? 'needs_work'
 
   useEffect(() => {
-    const saved = loadAtsStudioPayload()
-    if (!saved?.draftText) return
-    if (saved.resumeText) setResumeText(saved.resumeText)
-    if (saved.jobText) setJobText(saved.jobText)
-    if (saved.templateId) setTemplateId(saved.templateId)
-    if (saved.draftText) setAiDraft(saved.draftText)
-    setInfo('Loaded edits from Resume Studio.')
+    let cancelled = false
+    void (async () => {
+      const session = loadAtsStudioPayload()
+      try {
+        const row = await getCandidateResume()
+        if (cancelled) return
+        if (row?.source_text?.trim()) {
+          setResumeText(row.source_text)
+          setJobText(row.job_text || '')
+          setTemplateId(row.template_id)
+          setFileName(row.file_name)
+          if (row.draft_text.trim()) setAiDraft(row.draft_text)
+          saveAtsStudioPayload({
+            resumeText: row.source_text,
+            jobText: row.job_text || '',
+            mode: 'jd',
+            templateId: row.template_id,
+            draftText: row.draft_text || row.source_text,
+            aiDraft: row.draft_text || undefined,
+            matchedSkills: row.matched_skills,
+            missingSkills: row.missing_skills,
+            suggestions: row.suggestions,
+          })
+          return
+        }
+      } catch {
+        /* fall back to session */
+      }
+      if (cancelled || !session) return
+      if (session.resumeText) setResumeText(session.resumeText)
+      if (session.jobText) setJobText(session.jobText)
+      if (session.templateId) setTemplateId(session.templateId)
+      if (session.draftText) setAiDraft(session.draftText)
+    })()
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const categoryIssues = useMemo(() => {
@@ -126,6 +157,34 @@ export function AtsCheckPage() {
     if (progressTimer.current) {
       clearInterval(progressTimer.current)
       progressTimer.current = null
+    }
+  }
+
+  async function persistResumeToDb(overrides?: {
+    sourceText?: string
+    draftText?: string
+    jobText?: string
+    templateId?: AtsTemplateId
+    fileName?: string | null
+    matchedSkills?: string[]
+    missingSkills?: string[]
+    suggestions?: string[]
+  }) {
+    const source = (overrides?.sourceText ?? resumeText).trim()
+    if (source.length < RESUME_TEXT_MIN) return
+    try {
+      await upsertCandidateResume({
+        fileName: overrides?.fileName ?? fileName,
+        sourceText: source,
+        draftText: overrides?.draftText ?? aiDraft ?? source,
+        jobText: overrides?.jobText ?? jobText,
+        templateId: overrides?.templateId ?? templateId,
+        matchedSkills: overrides?.matchedSkills ?? report?.jdMatch?.matchedSkills ?? [],
+        missingSkills: overrides?.missingSkills ?? report?.jdMatch?.missingSkills ?? [],
+        suggestions: overrides?.suggestions ?? report?.suggestions ?? [],
+      })
+    } catch {
+      /* keep local session; DB save is best-effort for UX */
     }
   }
 
@@ -157,6 +216,13 @@ export function AtsCheckPage() {
             : (next.categories.sort((a, b) => b.issueCount - a.issueCount)[0]?.id ?? 'content'),
         )
         setProgress(100)
+        void persistResumeToDb({
+          sourceText: text,
+          jobText: jd,
+          matchedSkills: next.jdMatch?.matchedSkills ?? [],
+          missingSkills: next.jdMatch?.missingSkills ?? [],
+          suggestions: next.suggestions ?? [],
+        })
         window.setTimeout(() => {
           resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }, 80)
@@ -187,6 +253,7 @@ export function AtsCheckPage() {
         setError(`We need at least ${RESUME_TEXT_MIN} characters of resume text.`)
         return
       }
+      void persistResumeToDb({ sourceText: clipped, fileName: file.name, draftText: clipped })
       if (jobText.trim().length < 40) {
         setReport(null)
         setError('Resume loaded. Paste the job description, then click Check score.')
@@ -237,6 +304,7 @@ export function AtsCheckPage() {
       missingSkills: report?.jdMatch?.missingSkills ?? [],
       suggestions: report?.suggestions ?? [],
     })
+    void persistResumeToDb({ draftText: draft })
     navigate('/candidate/ats-check/studio')
   }
 
@@ -275,6 +343,7 @@ export function AtsCheckPage() {
         return
       }
       setAiDraft(outcome.text)
+      void persistResumeToDb({ draftText: outcome.text })
       setInfo(`AI rewrite ready (−${ATS_AI_IMPROVE_COST} credits). Opening Resume Studio…`)
       openStudio(outcome.text)
     } catch {
