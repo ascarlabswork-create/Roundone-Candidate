@@ -51,13 +51,18 @@ export function parseInterviewSession(value: unknown): CandidateInterviewSession
   }
 }
 
+/** Full-sentence copy for booking summaries after payment (e.g. confirmation screen). */
+export function candidateAwaitingInterviewerConfirmationCopy() {
+  return "We'll send meeting details once your interviewer confirms this slot."
+}
+
 export function interviewStatusLabel(status: string) {
   if (status === 'confirmed') return 'Confirmed'
   if (status === 'in_progress') return 'In progress'
   if (status === 'completed') return 'Interview Completed'
   if (status === 'cancelled') return 'Interview Cancelled'
   if (status === 'no_show') return 'Interview marked as no-show'
-  if (status === 'requested') return 'Awaiting interviewer confirmation'
+  if (status === 'requested') return 'Pending confirmation'
   if (status === 'pending_payment') return 'Payment pending'
   if (status === 'rejected') return 'Booking declined'
   if (status === 'expired') return 'Hold expired'

@@ -21,6 +21,8 @@ import {
   type CandidatePayment,
   type ConfirmStubPaymentResult,
 } from '../services/payments.ts'
+import { candidateAwaitingInterviewerConfirmationCopy } from '../services/interviewSessionModel.ts'
+import { candidateAwaitingInterviewerConfirmationCopy } from '../services/interviewSessionModel.ts'
 import { useBookingDraft } from '../state/booking.tsx'
 
 function civilDateLabel(iso: string, timeZone: string) {
@@ -258,7 +260,7 @@ export function ConfirmationPage() {
       <div className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
         <Card className="p-8 text-center">
           <h1 className="text-2xl font-semibold text-navy-950">Payment successful</h1>
-          <p className="mt-2 text-sm text-slate-600">Booking request sent to interviewer</p>
+          <p className="mt-2 text-sm text-slate-600">Your booking request has been sent to the interviewer.</p>
           <BookingSummary booking={booking} />
           <dl className="mt-6 space-y-2 text-left text-sm">
             <div className="flex justify-between gap-4">
@@ -281,9 +283,11 @@ export function ConfirmationPage() {
               <dt className="text-slate-500">Total paid</dt>
               <dd className="font-semibold text-navy-950">{formatMoneyFromPaise(totalPaidPaise, currency)}</dd>
             </div>
-            <div className="flex justify-between">
+            <div className="flex flex-col gap-1 sm:flex-row sm:justify-between sm:gap-4">
               <dt className="text-slate-500">Booking status</dt>
-              <dd className="font-medium text-navy-950">Awaiting interviewer confirmation</dd>
+              <dd className="font-medium text-navy-950 sm:max-w-[65%] sm:text-right">
+                {candidateAwaitingInterviewerConfirmationCopy()}
+              </dd>
             </div>
           </dl>
           <div className="mt-8">
