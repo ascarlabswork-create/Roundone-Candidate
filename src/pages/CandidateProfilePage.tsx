@@ -556,7 +556,7 @@ export function CandidateProfilePage() {
               description="Visible only to you until you share context in a booking."
             >
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
+                <div>
                   <FieldLabel htmlFor="fullName">Full name</FieldLabel>
                   <TextInput
                     id="fullName"
@@ -564,6 +564,18 @@ export function CandidateProfilePage() {
                     value={form.fullName}
                     onChange={(event) => setForm({ ...form, fullName: event.target.value })}
                   />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="profile-email">Email</FieldLabel>
+                  <TextInput
+                    id="profile-email"
+                    type="email"
+                    value={account.email}
+                    disabled
+                    readOnly
+                    className="bg-slate-50"
+                  />
+                  <p className="mt-1 text-xs text-slate-500">Sign-in email for this account.</p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-navy-950">Timezone</p>
