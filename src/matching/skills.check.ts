@@ -180,6 +180,8 @@ expect(
   expect(JSON.stringify(stored) === JSON.stringify(['Python']), 'TEST 9 python aliases collapse to the first wording')
   const power = uniqueCandidateSkillWording(['Power BI', 'PowerBI'])
   expect(JSON.stringify(power) === JSON.stringify(['Power BI']), 'TEST 9 PowerBI is the same skill')
+  const database = uniqueCandidateSkillWording(['data base', 'database', 'Databases'])
+  expect(JSON.stringify(database) === JSON.stringify(['data base']), 'TEST 9 database aliases collapse to the first wording')
   expect(isCanonicalSkillDuplicate(['Machine Learning'], 'ML'), 'TEST 9 ML duplicates Machine Learning')
   expect(!isCanonicalSkillDuplicate(['Machine Learning'], 'ML', 'Machine Learning'), 'TEST 9 editing the same row is allowed')
 }

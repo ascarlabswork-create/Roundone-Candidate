@@ -63,6 +63,11 @@ const CANONICAL_SKILLS: CanonicalDefinition[] = [
     display: 'Streamlit',
     aliases: ['streamlit'],
   },
+  {
+    key: 'database',
+    display: 'Database',
+    aliases: ['database', 'data base', 'databases', 'db'],
+  },
 ]
 
 /** Approved alias phrases, longest first. Recognition only — labels still come from canonicalizeSkill. */

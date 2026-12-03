@@ -29,10 +29,10 @@ const metricTones = [
 function Metric({ label, value, tone }: { label: string; value: number | null; tone: (typeof metricTones)[number] }) {
   return (
     <Card className="overflow-hidden p-0">
-      <div className={cn('h-1 bg-gradient-to-r', tone)} />
-      <div className="p-4">
-        <p className="text-xs font-medium text-slate-500">{label}</p>
-        <p className="mt-2 text-2xl font-semibold tracking-tight text-navy-950">{value == null ? '—' : value}</p>
+      <div className={cn('h-0.5 bg-gradient-to-r', tone)} />
+      <div className="px-3 py-2.5">
+        <p className="text-[11px] font-medium text-slate-500">{label}</p>
+        <p className="mt-1 text-lg font-semibold tracking-tight text-navy-950">{value == null ? '—' : value}</p>
       </div>
     </Card>
   )
@@ -40,15 +40,15 @@ function Metric({ label, value, tone }: { label: string; value: number | null; t
 
 function DashboardSkeleton() {
   return (
-    <div className="space-y-4">
-      <Skeleton className="h-40 rounded-[2rem]" />
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Skeleton className="h-24 rounded-2xl" />
-        <Skeleton className="h-24 rounded-2xl" />
-        <Skeleton className="h-24 rounded-2xl" />
-        <Skeleton className="h-24 rounded-2xl" />
+    <div className="space-y-3">
+      <Skeleton className="h-24 rounded-2xl" />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Skeleton className="h-16 rounded-xl" />
+        <Skeleton className="h-16 rounded-xl" />
+        <Skeleton className="h-16 rounded-xl" />
+        <Skeleton className="h-16 rounded-xl" />
       </div>
-      <Skeleton className="h-40 rounded-2xl" />
+      <Skeleton className="h-32 rounded-2xl" />
     </div>
   )
 }
@@ -82,16 +82,16 @@ function Shortcut({
   return (
     <Link
       to={to}
-      className="group flex min-h-11 flex-col rounded-2xl border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition hover:border-violet-200 hover:shadow-md hover:shadow-violet-100"
+      className="group flex min-h-11 flex-col rounded-xl border border-black/[0.06] bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition hover:border-violet-200 hover:shadow-md hover:shadow-violet-100"
     >
-      <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-coral-100 to-violet-100 text-violet-700">
+      <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-coral-100 to-violet-100 text-violet-700">
         {icon}
       </span>
-      <span className="mt-4 flex items-center gap-1 text-base font-semibold text-navy-950">
+      <span className="mt-2 flex items-center gap-1 text-sm font-semibold text-navy-950">
         {title}
-        <ArrowRight className="h-4 w-4 opacity-0 transition group-hover:opacity-100" />
+        <ArrowRight className="h-3.5 w-3.5 opacity-0 transition group-hover:opacity-100" />
       </span>
-      <span className="mt-1 text-sm leading-6 text-slate-600">{body}</span>
+      <span className="mt-0.5 text-xs leading-5 text-slate-600">{body}</span>
     </Link>
   )
 }
@@ -196,25 +196,25 @@ export function CandidateDashboard() {
   const firstName = account?.profile.full_name?.trim().split(/\s+/)[0]
 
   return (
-    <section className="pb-12">
-      <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
-        <Card className="overflow-hidden border-0 bg-gradient-to-br from-navy-950 via-[#1e40af] to-violet-700 p-0 text-white shadow-lg shadow-violet-900/20">
-          <div className="flex flex-col gap-4 p-6 sm:flex-row sm:items-end sm:justify-between sm:p-8">
+    <section className="pb-8">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <Card className="overflow-hidden border-0 bg-gradient-to-br from-navy-950 via-[#1e40af] to-violet-700 p-0 text-white shadow-md shadow-violet-900/15">
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-200">Dashboard</p>
-              <h1 className="mt-2 text-[1.75rem] font-semibold tracking-tight sm:text-[2rem]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-200">Dashboard</p>
+              <h1 className="mt-1 text-lg font-semibold tracking-tight sm:text-xl">
                 {firstName ? `Welcome back, ${firstName}` : 'Your jobround.ai overview'}
               </h1>
-              <p className="mt-2 max-w-xl text-sm leading-6 text-blue-100">
+              <p className="mt-1 max-w-xl text-xs leading-5 text-blue-100 sm:text-sm">
                 Your next interview, practice score, and anything that needs attention — in one place.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Link to="/candidate/find">
-                <Button className="shadow-lg">Find My Interviewer</Button>
+                <Button size="sm" className="shadow-lg">Find My Interviewer</Button>
               </Link>
               <Link to="/candidate/practice/mock?fresh=1">
-                <Button variant="outline" className="border-white/30 bg-white/10 text-white hover:bg-white/20">
+                <Button size="sm" variant="outline" className="border-white/30 bg-white/10 text-white hover:bg-white/20">
                   Start AI Interview
                 </Button>
               </Link>
@@ -222,7 +222,7 @@ export function CandidateDashboard() {
           </div>
         </Card>
         {state.status === 'success' ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label="Interviews completed" value={state.data.counts.completed} tone={metricTones[0]} />
             <Metric label="Upcoming interviews" value={state.data.counts.upcoming} tone={metricTones[1]} />
             <Metric label="Feedback received" value={state.data.counts.feedbackReceived} tone={metricTones[2]} />

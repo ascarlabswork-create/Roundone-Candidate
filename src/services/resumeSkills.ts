@@ -1,9 +1,5 @@
 import { supabase } from '../lib/supabase.ts'
-import {
-  getCandidateProfile,
-  getCandidateSkills,
-  updateCandidateSkills,
-} from './candidateProfile.ts'
+import { getCandidateProfile } from './candidateProfile.ts'
 
 export type ResumeSkillCategory = 'extracted' | 'inferred' | 'topic' | 'manual'
 
@@ -98,9 +94,11 @@ export async function getResumeProjects(): Promise<ResumeProjectRecord[]> {
 
 /**
  * Persist the candidate-reviewed resume skill set and projects. This fully
- * replaces the previous resume-derived set. Accepted skill names are also
- * merged into candidate_skills so the existing AI interview / preparation flows
- * automatically use them.
+ * replaces the previous resume-derived set.
+ *
+ * Accepted resume skills stay in candidate_resume_skills only. Matching and
+ * AI practice pull them via getAcceptedResumeSkills / resolveMatchingCandidateSkills
+ * so interviewer bookings still show the Find/profile skill selection.
  */
 export async function saveResumeSkillProfile(
   skills: SaveResumeSkill[],
@@ -167,10 +165,4 @@ export async function saveResumeSkillProfile(
     const { error } = await supabase.from('candidate_resume_projects').insert(projectRows)
     fail(error)
   }
-
-  // Merge accepted skill names into the candidate's profile skill set so the
-  // rest of the app (AI practice / preparation prefill) uses them.
-  const existing = await getCandidateSkills()
-  const merged = [...new Set([...existing, ...skillRows.map((row) => row.skill)])]
-  await updateCandidateSkills(merged)
 }

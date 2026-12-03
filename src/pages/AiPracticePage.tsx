@@ -51,7 +51,8 @@ import {
 import { microphoneFailureMessage, requestPracticeMicrophone } from '../practice/microphoneAccess.ts'
 import { PracticeConversation } from '../components/practice/PracticeConversation.tsx'
 import { VoiceClient, type VoiceState } from '../practice/voiceClient.ts'
-import { getCandidatePreferencesIfPresent, getCandidateSkills } from '../services/candidateProfile.ts'
+import { resolveMatchingCandidateSkills } from '../matching/candidateSkills.ts'
+import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.ts'
 import { getJobTarget } from '../services/jobTargets.ts'
 import { getResumeProjects } from '../services/resumeSkills.ts'
 import {
@@ -214,8 +215,9 @@ export function AiPracticePage() {
   useEffect(() => {
     if (prefilled || session.phase !== 'setup' || !account) return
     let cancelled = false
-    void Promise.all([getCandidatePreferencesIfPresent(), getCandidateSkills()])
-      .then(([preferences, skills]) => {
+    void getCandidatePreferencesIfPresent()
+      .then(async (preferences) => {
+        const skills = await resolveMatchingCandidateSkills(preferences?.skills ?? [])
         if (cancelled) return
         setSession((current) => {
           if (current.phase !== 'setup' || current.questions.length > 0) return current

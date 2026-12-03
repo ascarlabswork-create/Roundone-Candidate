@@ -26,7 +26,8 @@ import {
   readSavedPreparation,
   writeSavedPreparation,
 } from '../preparation/session.ts'
-import { getCandidatePreferencesIfPresent, getCandidateSkills } from '../services/candidateProfile.ts'
+import { resolveMatchingCandidateSkills } from '../matching/candidateSkills.ts'
+import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.ts'
 import { useSession } from '../state/session.tsx'
 
 const UNAVAILABLE = 'Preparation suggestions are temporarily unavailable.'
@@ -61,8 +62,9 @@ export function PreparationPage() {
   useEffect(() => {
     if (prefilled || !account) return
     let cancelled = false
-    void Promise.all([getCandidatePreferencesIfPresent(), getCandidateSkills()])
-      .then(([preferences, skills]) => {
+    void getCandidatePreferencesIfPresent()
+      .then(async (preferences) => {
+        const skills = await resolveMatchingCandidateSkills(preferences?.skills ?? [])
         if (cancelled) return
         setInput((current) => ({
           targetRole: current.targetRole || account.candidate.target_role || '',
