@@ -47,7 +47,7 @@ export function MatchesPage() {
         </div>
       ) : null}
 
-      {ready && state.status === 'loading' ? (
+      {ready && state.status === 'loading' && !state.data ? (
         <div className="mt-8 space-y-4">
           <SkillMatchCardSkeleton />
           <SkillMatchCardSkeleton />
@@ -55,7 +55,7 @@ export function MatchesPage() {
         </div>
       ) : null}
 
-      {ready && state.status === 'error' ? (
+      {ready && state.status === 'error' && !state.data ? (
         <div className="mt-8">
           <ErrorState
             title="Couldn't load skill matches"
@@ -65,7 +65,7 @@ export function MatchesPage() {
         </div>
       ) : null}
 
-      {ready && state.status === 'success' && state.data.length === 0 ? (
+      {ready && state.data && state.data.length === 0 ? (
         <div className="mt-8">
           <EmptyState
             title="No skill matches found yet"
@@ -79,7 +79,7 @@ export function MatchesPage() {
         </div>
       ) : null}
 
-      {ready && state.status === 'success' && state.data.length > 0 ? (
+      {ready && state.data && state.data.length > 0 ? (
         <div className="mt-8 space-y-4">
           {state.data.map(({ interviewer, match, booking }) => (
             <SkillMatchCard

@@ -49,10 +49,8 @@ export function InterviewsPage() {
   const [retryNonce, setRetryNonce] = useState(0)
   const state = useAsync(() => getCandidateInterviewSessions(), [retryNonce])
 
-  const grouped = useMemo(() => {
-    const interviews = state.status === 'success' ? state.data : []
-    return groupInterviewHistory(interviews)
-  }, [state])
+  const interviews = state.data ?? []
+  const grouped = useMemo(() => groupInterviewHistory(interviews), [interviews])
 
   const visible = useMemo(() => {
     if (tab === 'upcoming') return grouped.upcoming
@@ -66,7 +64,7 @@ export function InterviewsPage() {
     upcoming: grouped.upcoming.length,
     completed: grouped.completed.length,
     feedback: grouped.completed.filter((item) => item.hasFeedback).length,
-    reviews: (state.status === 'success' ? state.data : []).filter((item) => item.hasReview).length,
+    reviews: interviews.filter((item) => item.hasReview).length,
   }
 
   const empty = emptyCopy(tab)
@@ -84,7 +82,7 @@ export function InterviewsPage() {
         }
       />
 
-      {state.status === 'success' && totalCount > 0 ? (
+      {state.data && totalCount > 0 ? (
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Card className="p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Upcoming</p>
@@ -121,28 +119,28 @@ export function InterviewsPage() {
       </div>
 
       <div className="mt-6 space-y-4">
-        {state.status === 'loading' ? (
+        {state.status === 'loading' && !state.data ? (
           <>
             <Skeleton className="h-28" />
             <Skeleton className="h-28" />
             <Skeleton className="h-28" />
           </>
         ) : null}
-        {state.status === 'error' ? (
+        {state.status === 'error' && !state.data ? (
           <ErrorState
             title="Unable to load your interviews"
             body={state.error}
             onRetry={() => setRetryNonce((value) => value + 1)}
           />
         ) : null}
-        {state.status === 'success' && !visible.length ? (
+        {state.data && !visible.length ? (
           <EmptyState
             title={empty.title}
             body={empty.body}
             action={<Button onClick={() => navigate('/candidate/find')}>Find My Interviewer</Button>}
           />
         ) : null}
-        {state.status === 'success'
+        {state.data
           ? visible.map((interview) => <InterviewSummaryCard key={interview.id} interview={interview} />)
           : null}
       </div>

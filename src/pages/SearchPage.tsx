@@ -105,18 +105,18 @@ export function SearchPage() {
     return filterPublicInterviewers(catalog, filters)
   }, [params.toString()])
 
+  const people = state.data ?? []
   const matchById = useMemo(() => {
     const map = new Map<string, number>()
     if (!hasMeaningfulPreferences(preferences)) return map
-    const people = state.status === 'success' ? state.data : []
     const extra = compared.filter((person) => !people.some((item) => item.id === person.id))
     for (const person of [...people, ...extra]) {
       map.set(person.id, scoreInterviewer(person, preferences!).score)
     }
     return map
-  }, [preferences, state, compared])
+  }, [preferences, people, compared])
 
-  const visible = state.status === 'success' ? sortInterviewers(state.data, filters.sort, matchById) : []
+  const visible = state.data ? sortInterviewers(state.data, filters.sort, matchById) : []
   const compareIds = compared.map((person) => person.id)
 
   function updateFilters(next: InterviewerFilters) {
@@ -201,15 +201,15 @@ export function SearchPage() {
                 : 'space-y-4 pb-[min(70vh,40rem)]'
           }
         >
-          {state.status === 'loading' ? (
+          {state.status === 'loading' && !state.data ? (
             <>
               <InterviewerCardSkeleton />
               <InterviewerCardSkeleton />
               <InterviewerCardSkeleton />
             </>
           ) : null}
-          {state.status === 'error' ? <ErrorState body={state.error} /> : null}
-          {state.status === 'success' && visible.length === 0 ? (
+          {state.status === 'error' && !state.data ? <ErrorState body={state.error} /> : null}
+          {state.data && visible.length === 0 ? (
             <EmptyState
               title="No interviewers match these filters"
               body="Clear a few filters or browse all verified interviewers."

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 
 export type AsyncState<T> =
-  | { status: 'loading'; data: null; error: null }
+  | { status: 'loading'; data: T | null; error: null }
   | { status: 'success'; data: T; error: null }
-  | { status: 'error'; data: null; error: string }
+  | { status: 'error'; data: T | null; error: string }
 
 export function useAsync<T>(factory: () => Promise<T>, deps: unknown[]) {
   const [state, setState] = useState<AsyncState<T>>({
@@ -14,18 +14,19 @@ export function useAsync<T>(factory: () => Promise<T>, deps: unknown[]) {
 
   useEffect(() => {
     let cancelled = false
-    setState({ status: 'loading', data: null, error: null })
+    // Keep prior data visible while refreshing so clicks/navigation feel instant.
+    setState((prev) => ({ status: 'loading', data: prev.data, error: null }))
     factory()
       .then((data) => {
         if (!cancelled) setState({ status: 'success', data, error: null })
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setState({
+          setState((prev) => ({
             status: 'error',
-            data: null,
+            data: prev.data,
             error: error instanceof Error ? error.message : 'Something went wrong',
-          })
+          }))
         }
       })
     return () => {
