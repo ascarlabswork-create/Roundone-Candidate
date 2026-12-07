@@ -13,7 +13,7 @@ import {
 } from '../components/ui/primitives.tsx'
 import { Sparkles, Target, UserRound } from 'lucide-react'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
-import { SKILLS, TARGET_ROLES } from '../data/catalogs.ts'
+import { INTERVIEW_TYPES, SKILLS, TARGET_ROLES } from '../data/catalogs.ts'
 import { useBodyScrollLock } from '../lib/bodyScrollLock.ts'
 import { dedupeSkills, uniqueCandidateSkillWording } from '../matching/skills.ts'
 import { isUuid } from '../lib/uuid.ts'
@@ -87,7 +87,7 @@ function JobPracticeContext({ setup }: { setup: PracticeSetup }) {
         {title}
         {job.companyName ? ` · ${job.companyName}` : ''}
       </p>
-      {job.skills.length > 0 ? <p className="mt-1 text-sm text-slate-600">{job.skills.slice(0, 6).join(', ')}</p> : null}
+            {job.skills.length > 0 ? <p className="mt-1 text-sm text-slate-600">{job.skills.join(', ')}</p> : null}
       <p className="mt-1 text-xs text-slate-500">Practice questions for this role. Not the company's real interview.</p>
     </div>
   )
@@ -150,7 +150,6 @@ export function AiPracticePage() {
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean)
-      .slice(0, 6)
     if (again || skillsFromUrl.length > 0 || roleFromUrl || typeFromUrl) {
       next.setup = {
         ...next.setup,
@@ -195,7 +194,7 @@ export function AiPracticePage() {
         }
         setSession((current) => {
           if (current.setup.jobTargetId !== id) return current
-          const skills = dedupeSkills([...jobContext.skills, ...current.setup.skills]).slice(0, 6)
+          const skills = dedupeSkills([...jobContext.skills, ...current.setup.skills])
           return {
             ...current,
             setup: {
@@ -230,7 +229,7 @@ export function AiPracticePage() {
         if (cancelled) return
         setSession((current) => {
           if (current.phase !== 'setup' || current.questions.length > 0) return current
-          const nextSkills = (skills.length > 0 ? skills : preferences?.skills ?? []).slice(0, 6)
+          const nextSkills = skills.length > 0 ? skills : preferences?.skills ?? []
           return {
             ...current,
             setup: {
@@ -303,8 +302,9 @@ export function AiPracticePage() {
   }
 
   function addSkills(values: string[]) {
-    if (values.length === 0 || session.setup.skills.length >= 6) return
-    const next = uniqueCandidateSkillWording([...session.setup.skills, ...values]).slice(0, 6)
+    if (values.length === 0) return
+    const next = uniqueCandidateSkillWording([...session.setup.skills, ...values])
+    if (next.length === session.setup.skills.length) return
     updateSetup({ skills: next })
     setSkillDraft('')
   }
@@ -1189,6 +1189,21 @@ export function AiPracticePage() {
                 ))}
               </datalist>
             </div>
+            <div className="sm:col-span-2">
+              <FieldLabel htmlFor="practice-type">Interview type</FieldLabel>
+              <TextInput
+                id="practice-type"
+                list="practice-type-options"
+                value={session.setup.interviewType}
+                placeholder="Any / not sure yet, or type your own"
+                onChange={(event) => updateSetup({ interviewType: event.target.value })}
+              />
+              <datalist id="practice-type-options">
+                {INTERVIEW_TYPES.map((type) => (
+                  <option key={type} value={type} />
+                ))}
+              </datalist>
+            </div>
             <div>
               <FieldLabel htmlFor="practice-difficulty">Difficulty</FieldLabel>
               <SelectInput
@@ -1233,17 +1248,13 @@ export function AiPracticePage() {
           </legend>
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-slate-500">
-              Add several at once — type with commas or pick from the list. Keep it focused.
+              Add several at once — type with commas or pick from the list.
             </p>
-            <span
-              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                session.setup.skills.length >= 6
-                  ? 'bg-amber-100 text-amber-900'
-                  : 'bg-violet-100 text-violet-800'
-              }`}
-            >
-              {session.setup.skills.length}/6
-            </span>
+            {session.setup.skills.length > 0 ? (
+              <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800">
+                {session.setup.skills.length} selected
+              </span>
+            ) : null}
           </div>
           <SkillMultiInput
             id="practice-skills"
@@ -1251,31 +1262,27 @@ export function AiPracticePage() {
             onChange={setSkillDraft}
             selected={session.setup.skills}
             onAdd={addSkills}
-            max={6}
             placeholder="Python, SQL, System Design"
           />
-          {session.setup.skills.length < 6 ? (
-            <div>
-              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                Popular — tap to add
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {SKILLS.filter((skill) => !session.setup.skills.includes(skill))
-                  .slice(0, 10)
-                  .map((skill) => (
-                    <button
-                      key={skill}
-                      type="button"
-                      disabled={session.setup.skills.length >= 6}
-                      onClick={() => addSkills([skill])}
-                      className="rounded-full border border-dashed border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-600 transition hover:-translate-y-0.5 hover:border-violet-400 hover:text-violet-700 disabled:opacity-40"
-                    >
-                      + {skill}
-                    </button>
-                  ))}
-              </div>
+          <div>
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+              Popular — tap to add
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {SKILLS.filter((skill) => !session.setup.skills.includes(skill))
+                .slice(0, 10)
+                .map((skill) => (
+                  <button
+                    key={skill}
+                    type="button"
+                    onClick={() => addSkills([skill])}
+                    className="rounded-full border border-dashed border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-600 transition hover:-translate-y-0.5 hover:border-violet-400 hover:text-violet-700"
+                  >
+                    + {skill}
+                  </button>
+                ))}
             </div>
-          ) : null}
+          </div>
           <div className="practice-chip-stagger flex flex-wrap gap-2">
             {session.setup.skills.length === 0 ? (
               <p className="text-sm text-slate-500">Add at least one skill for the interviewer to ask about.</p>

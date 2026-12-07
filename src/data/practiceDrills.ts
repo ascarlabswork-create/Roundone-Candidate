@@ -49,7 +49,7 @@ export function coverageForAnswer(answer: string, points: PracticeQuestion['expe
   return { covered, missed }
 }
 
-export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = {
+const BASE_PRACTICE_DRILLS = {
   Coding: {
     type: 'Coding',
     durationMin: 15,
@@ -397,4 +397,42 @@ export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = {
       },
     ],
   },
+} as const satisfies Record<string, PracticeDrill>
+
+type BasePracticeType = keyof typeof BASE_PRACTICE_DRILLS
+
+/** Map expanded interview types onto the closest existing timed drill. */
+const PRACTICE_DRILL_SOURCE: Record<InterviewType, BasePracticeType> = {
+  Coding: 'Coding',
+  'System Design': 'System Design',
+  Behavioral: 'Behavioral',
+  'Machine Learning': 'Machine Learning',
+  'LLM / GenAI': 'Machine Learning',
+  'Data Structures & Algorithms': 'Coding',
+  'Low-Level Design': 'System Design',
+  'High-Level Design': 'System Design',
+  'Debugging / Bug Fixing': 'Technical Round',
+  'Code Review': 'Technical Round',
+  Architecture: 'System Design',
+  'Database Design': 'System Design',
+  'API Design': 'System Design',
+  Frontend: 'Coding',
+  Backend: 'Technical Round',
+  'DevOps / Cloud': 'Technical Round',
+  Security: 'Technical Round',
+  'Testing / QA': 'Technical Round',
+  'Leadership / Managerial': 'Behavioral',
+  'HR Round': 'Behavioral',
+  'Case Study': 'Product',
+  'Take-home Review': 'Technical Round',
+  Product: 'Product',
+  'Data Science': 'Data Science',
+  'Technical Round': 'Technical Round',
 }
+
+export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = Object.fromEntries(
+  INTERVIEW_TYPES.map((type) => {
+    const base = BASE_PRACTICE_DRILLS[PRACTICE_DRILL_SOURCE[type]]
+    return [type, { ...base, type }]
+  }),
+) as unknown as Record<InterviewType, PracticeDrill>

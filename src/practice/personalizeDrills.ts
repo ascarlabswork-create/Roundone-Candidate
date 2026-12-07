@@ -2,7 +2,7 @@ import { INTERVIEW_TYPES, type InterviewType } from '../data/catalogs.ts'
 import { PRACTICE_DRILLS, type PracticeDrill, type PracticeQuestion } from '../data/practiceDrills.ts'
 
 /** Skill phrases that pull a timed drill type toward the top for this candidate. */
-const TYPE_SKILL_HINTS: Record<InterviewType, string[]> = {
+const BASE_TYPE_SKILL_HINTS = {
   Coding: [
     'python',
     'java',
@@ -100,7 +100,41 @@ const TYPE_SKILL_HINTS: Record<InterviewType, string[]> = {
     'abap',
     'sql',
   ],
+} as const satisfies Record<string, readonly string[]>
+
+type BaseHintType = keyof typeof BASE_TYPE_SKILL_HINTS
+
+const TYPE_SKILL_HINT_SOURCE: Record<InterviewType, BaseHintType> = {
+  Coding: 'Coding',
+  'System Design': 'System Design',
+  Behavioral: 'Behavioral',
+  'Machine Learning': 'Machine Learning',
+  'LLM / GenAI': 'Machine Learning',
+  'Data Structures & Algorithms': 'Coding',
+  'Low-Level Design': 'System Design',
+  'High-Level Design': 'System Design',
+  'Debugging / Bug Fixing': 'Technical Round',
+  'Code Review': 'Technical Round',
+  Architecture: 'System Design',
+  'Database Design': 'System Design',
+  'API Design': 'System Design',
+  Frontend: 'Coding',
+  Backend: 'Technical Round',
+  'DevOps / Cloud': 'Technical Round',
+  Security: 'Technical Round',
+  'Testing / QA': 'Technical Round',
+  'Leadership / Managerial': 'Behavioral',
+  'HR Round': 'Behavioral',
+  'Case Study': 'Product',
+  'Take-home Review': 'Technical Round',
+  Product: 'Product',
+  'Data Science': 'Data Science',
+  'Technical Round': 'Technical Round',
 }
+
+const TYPE_SKILL_HINTS: Record<InterviewType, readonly string[]> = Object.fromEntries(
+  INTERVIEW_TYPES.map((type) => [type, BASE_TYPE_SKILL_HINTS[TYPE_SKILL_HINT_SOURCE[type]]]),
+) as unknown as Record<InterviewType, readonly string[]>
 
 export type SkillDrillCard = {
   key: string
