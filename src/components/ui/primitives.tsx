@@ -179,13 +179,18 @@ export function SelectInput({
     const spaceAbove = rect.top - 8
     const openUp = spaceBelow < 180 && spaceAbove > spaceBelow
     const maxHeight = Math.max(120, Math.min(240, openUp ? spaceAbove : spaceBelow))
+    // Absolute (not fixed): practice/setup animations leave `transform` on ancestors,
+    // which makes position:fixed use that box and throw the menu off to the side.
     setMenuStyle({
-      position: 'fixed',
-      left: rect.left,
-      width: rect.width,
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      width: '100%',
       maxHeight,
       zIndex: 50,
-      top: openUp ? Math.max(8, rect.top - maxHeight - 4) : rect.bottom + 4,
+      ...(openUp
+        ? { top: 'auto', bottom: 'calc(100% + 4px)' }
+        : { top: 'calc(100% + 4px)', bottom: 'auto' }),
     })
   }
 
