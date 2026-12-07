@@ -47,7 +47,7 @@ function setupBody(setup: PracticeSetup) {
   return {
     targetRole: setup.targetRole.trim().slice(0, 80),
     interviewType: setup.interviewType.trim().slice(0, 60),
-    skills: setup.skills.map((skill) => skill.trim()).filter(Boolean).slice(0, 6),
+    skills: setup.skills.map((skill) => skill.trim()).filter(Boolean),
     difficulty: setup.difficulty,
     questionCount: setup.questionCount,
   }

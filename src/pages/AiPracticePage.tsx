@@ -82,7 +82,7 @@ function JobPracticeContext({ setup }: { setup: PracticeSetup }) {
         {title}
         {job.companyName ? ` · ${job.companyName}` : ''}
       </p>
-      {job.skills.length > 0 ? <p className="mt-1 text-sm text-slate-600">{job.skills.slice(0, 6).join(', ')}</p> : null}
+            {job.skills.length > 0 ? <p className="mt-1 text-sm text-slate-600">{job.skills.join(', ')}</p> : null}
       <p className="mt-1 text-xs text-slate-500">Practice questions for this role. Not the company's real interview.</p>
     </div>
   )
@@ -147,8 +147,7 @@ export function AiPracticePage() {
         skills: (searchParams.get('skills') ?? '')
           .split(',')
           .map((item) => item.trim())
-          .filter(Boolean)
-          .slice(0, 6),
+          .filter(Boolean),
       }
     }
     if (isUuid(jobTargetId)) {
@@ -186,7 +185,7 @@ export function AiPracticePage() {
         }
         setSession((current) => {
           if (current.setup.jobTargetId !== id) return current
-          const skills = dedupeSkills([...jobContext.skills, ...current.setup.skills]).slice(0, 6)
+          const skills = dedupeSkills([...jobContext.skills, ...current.setup.skills])
           return {
             ...current,
             setup: {
@@ -221,7 +220,7 @@ export function AiPracticePage() {
         if (cancelled) return
         setSession((current) => {
           if (current.phase !== 'setup' || current.questions.length > 0) return current
-          const nextSkills = (skills.length > 0 ? skills : preferences?.skills ?? []).slice(0, 6)
+          const nextSkills = skills.length > 0 ? skills : preferences?.skills ?? []
           return {
             ...current,
             setup: {
@@ -294,9 +293,14 @@ export function AiPracticePage() {
   }
 
   function addSkill(value: string) {
-    const skill = value.trim()
-    if (!skill || session.setup.skills.includes(skill) || session.setup.skills.length >= 6) return
-    updateSetup({ skills: [...session.setup.skills, skill] })
+    const parts = value
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+    if (parts.length === 0) return
+    const next = dedupeSkills([...session.setup.skills, ...parts])
+    if (next.length === session.setup.skills.length) return
+    updateSetup({ skills: next })
     setSkillDraft('')
   }
 
@@ -985,19 +989,19 @@ export function AiPracticePage() {
           </div>
           <div>
             <FieldLabel htmlFor="practice-type">Interview type</FieldLabel>
-            <SelectInput
+            <TextInput
               id="practice-type"
               required
+              list="practice-type-options"
               value={session.setup.interviewType}
+              placeholder="Any / not sure yet, or type your own"
               onChange={(event) => updateSetup({ interviewType: event.target.value })}
-            >
-              <option value="">Select a type</option>
+            />
+            <datalist id="practice-type-options">
               {INTERVIEW_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
+                <option key={type} value={type} />
               ))}
-            </SelectInput>
+            </datalist>
           </div>
           <div>
             <FieldLabel htmlFor="practice-difficulty">Difficulty</FieldLabel>
@@ -1074,12 +1078,22 @@ export function AiPracticePage() {
         </div>
 
         <div>
-          <FieldLabel htmlFor="practice-skills">Topics</FieldLabel>
+          <div className="flex items-center justify-between gap-3">
+            <FieldLabel htmlFor="practice-skills">Skills they will ask about</FieldLabel>
+            {session.setup.skills.length > 0 ? (
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                {session.setup.skills.length} selected
+              </span>
+            ) : null}
+          </div>
+          <p className="mb-2 text-sm text-slate-600">
+            Add several at once — type with commas or pick from the list.
+          </p>
           <div className="flex gap-2">
             <TextInput
               id="practice-skills"
               list="practice-skill-options"
-              placeholder="Python, React, System Design"
+              placeholder="Python, SQL, System Design"
               value={skillDraft}
               onChange={(event) => setSkillDraft(event.target.value)}
               onKeyDown={(event) => {
@@ -1089,8 +1103,8 @@ export function AiPracticePage() {
                 }
               }}
             />
-            <Button variant="outline" onClick={() => addSkill(skillDraft)}>
-              Add
+            <Button variant="outline" onClick={() => addSkill(skillDraft)} disabled={!skillDraft.trim()}>
+              + Add
             </Button>
           </div>
           <datalist id="practice-skill-options">
@@ -1100,7 +1114,7 @@ export function AiPracticePage() {
           </datalist>
           <div className="mt-3 flex flex-wrap gap-2">
             {session.setup.skills.length === 0 ? (
-              <p className="text-sm text-slate-500">Add at least one topic.</p>
+              <p className="text-sm text-slate-500">Add at least one skill.</p>
             ) : (
               session.setup.skills.map((skill) => (
                 <Chip

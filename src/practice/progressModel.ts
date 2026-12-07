@@ -281,7 +281,7 @@ export function buildStartPracticePayload(setup: SavedPracticeSession['setup']) 
     target_role: setup.targetRole.trim().slice(0, 80),
     interview_type: setup.interviewType.trim().slice(0, 60),
     difficulty: setup.difficulty,
-    topics: setup.skills.map((skill) => skill.trim()).filter(Boolean).slice(0, 6),
+    topics: setup.skills.map((skill) => skill.trim()).filter(Boolean),
     question_count: setup.questionCount,
   }
   if (setup.jobTargetId && isUuid(setup.jobTargetId)) {
@@ -318,7 +318,7 @@ export function buildCompletedPracticePayload(session: SavedPracticeSession) {
     target_role: session.setup.targetRole.trim().slice(0, 80),
     interview_type: session.setup.interviewType.trim().slice(0, 60),
     difficulty: session.setup.difficulty,
-    topics: session.setup.skills.slice(0, 6),
+    topics: session.setup.skills.map((skill) => skill.trim()).filter(Boolean),
     question_count: session.questions.length,
     questions: session.questions.map((question) => {
       const turn = session.turns.find((item) => item.question.id === question.id)

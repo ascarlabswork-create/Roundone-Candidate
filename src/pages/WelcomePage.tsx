@@ -153,18 +153,18 @@ export function WelcomePage() {
               </div>
               <div>
                 <FieldLabel htmlFor="welcome-type">Interview you want</FieldLabel>
-                <SelectInput
+                <TextInput
                   id="welcome-type"
+                  list="welcome-type-options"
                   value={interviewType}
+                  placeholder="Any / not sure yet, or type your own"
                   onChange={(event) => setInterviewType(event.target.value)}
-                >
-                  <option value="">Any round</option>
+                />
+                <datalist id="welcome-type-options">
                   {INTERVIEW_TYPES.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
+                    <option key={item} value={item} />
                   ))}
-                </SelectInput>
+                </datalist>
               </div>
             </div>
             <div>
