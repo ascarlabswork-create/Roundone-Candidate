@@ -499,23 +499,25 @@ export function AiPracticePage() {
   ): PracticeAiFeedback {
     if (reason === 'no_speech') {
       return {
-        score: 1,
+        score: 0,
         strengths: [],
         improvements: [
           'Even a short partial answer helps — interviewers prefer an attempt over silence.',
         ],
         missingPoints: question.expectedFocus.slice(0, 3),
-        summary: 'Moved on after a long silence with no answer.',
+        summary: 'No answer was given, so this question scores 0.',
+        communicationObservations: ['Moved on after a long silence with no answer.'],
       }
     }
     return {
-      score: 2,
-      strengths: ['Honest about the gap instead of guessing wildly.'],
+      score: 0,
+      strengths: [],
       improvements: [
         'Next time, outline how you would approach finding the answer or what you do know nearby.',
       ],
       missingPoints: question.expectedFocus.slice(0, 3),
-      summary: 'Candidate chose to skip this question.',
+      summary: 'No technical answer was given, so this question scores 0.',
+      communicationObservations: ['Candidate chose to skip or said they did not know.'],
     }
   }
 
@@ -912,7 +914,7 @@ export function AiPracticePage() {
                 <div key={turn.question.id || idx} className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold uppercase text-coral-700">Question {idx + 1}</span>
-                    {turn.feedback?.score && (
+                    {turn.feedback?.score != null && (
                       <span className="text-xs font-semibold text-navy-900">
                         Score: {turn.feedback.score} / 10
                       </span>

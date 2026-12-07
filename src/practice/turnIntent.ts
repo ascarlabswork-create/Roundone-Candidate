@@ -44,6 +44,15 @@ const SKIP_PHRASES = [
   "i don't know",
   'i do not know',
   'i dont know',
+  "i don't know anything",
+  'i do not know anything',
+  'i dont know anything',
+  "i don't know this",
+  'i do not know this',
+  'i dont know this',
+  "i don't know the answer",
+  'i do not know the answer',
+  'i dont know the answer',
   "i'm not sure",
   'i am not sure',
   'im not sure',
@@ -53,6 +62,7 @@ const SKIP_PHRASES = [
   'idk',
   "i've got nothing",
   'i got nothing',
+  'nothing to say',
   'drawing a blank',
   "i'm blank",
   'im blank',
@@ -69,6 +79,14 @@ const SKIP_PHRASES = [
   'move on',
   "let's move on",
   'lets move on',
+  'ask other question',
+  'ask another question',
+  'ask a different question',
+  'different question',
+  'other question',
+  'change the question',
+  'thank you',
+  'thanks',
   'whatever',
 ]
 
@@ -107,6 +125,10 @@ export function isSkipOrDontKnowRequest(text: string): boolean {
     if (normalized.includes('whatever') && words.length > 4 && !normalized.includes('skip')) {
       return false
     }
+    // "thank you" / "thanks" alone is a non-answer; longer thanks-plus-content is not.
+    if (/\b(thank you|thanks)\b/.test(normalized) && words.length > 4) {
+      return false
+    }
     // "pass" alone / "I'll pass" — avoid matching "I would pass the data…"
     if (/\bpass\b/.test(normalized) && !/\b(pass on|i('| wi)?ll pass|just pass|can pass)\b/.test(normalized) && normalized !== 'pass') {
       if (words.length > 5) return false
@@ -115,6 +137,11 @@ export function isSkipOrDontKnowRequest(text: string): boolean {
   }
 
   if (/^(i )?(really )?(just )?(don'?t|do not) know\b/.test(normalized)) return true
+  if (/\b(don'?t|do not) know (anything|this|the answer)\b/.test(normalized)) return true
+  if (/^skip\b/.test(normalized) && words.length <= 8) return true
+  if (/^(can|could) (you |we )?(please )?(ask|give|try) (me )?(an? )?(other|another|different)\b/.test(normalized)) {
+    return true
+  }
   if (/^(can|could) we (skip|move on|go (to )?(the )?next)\b/.test(normalized)) return true
   return false
 }

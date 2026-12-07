@@ -481,7 +481,11 @@ async function handlePracticeNextQuestion(
       question,
       answer: answer.length > 0 ? answer.slice(0, 1000) : undefined,
       topic: readString(qRow?.topic ?? row.topic, 40),
-      score: clampInt(fbRow?.score ?? row.score, 1, 10, 0) || null,
+      score: (() => {
+        const raw = fbRow?.score ?? row.score;
+        if (raw == null || raw === "") return null;
+        return clampInt(raw, 0, 10, 0);
+      })(),
       missing_points: readStringList(
         fbRow?.missing_points ?? fbRow?.missingPoints ?? row.missing_points ?? row.missingPoints,
         5,
@@ -642,12 +646,15 @@ async function handlePracticeFeedback(
   const system = [
     "You are an expert interviewer evaluating one spoken or written candidate answer in a jobround.ai AI practice interview.",
     "This is practice feedback only, not official interviewer feedback, a hiring decision, or a candidate ranking.",
-    "Score 1-10 against expected_focus only:",
+    "Score 0-10 against expected_focus only:",
+    "0 = no technical answer (skip, I don't know, silence, thank you, ask another question, off-topic filler).",
     "1-3 little coverage, 4-6 partial coverage, 7-8 solid with gaps, 9-10 thorough coverage.",
+    "If the candidate refused, skipped, said they do not know, asked for a different question, or gave no relevant content, score MUST be 0.",
+    "Do not give partial credit for honesty alone.",
     "Do not mention hiring, job readiness, employability, percentiles, or guaranteed outcomes.",
     "Do not invent interviewer identity or company evaluations.",
     "Return JSON only: { score, strengths, improvements, missing_points, summary, technical_observations, communication_observations }.",
-    "score is an integer 1-10.",
+    "score is an integer 0-10.",
     "strengths, improvements, missing_points, technical_observations, communication_observations are arrays with at most 5 short strings.",
     "summary is one or two sentences.",
   ].join(" ");
@@ -663,9 +670,9 @@ async function handlePracticeFeedback(
   );
   if (completed instanceof Response) return completed;
 
-  const score = clampInt(completed.score, 1, 10, 0);
+  const score = clampInt(completed.score, 0, 10, 0);
   const summary = readString(completed.summary, 280);
-  if (score < 1 || summary.length < 12 || PRACTICE_BANNED.test(summary)) {
+  if (score < 0 || summary.length < 12 || PRACTICE_BANNED.test(summary)) {
     console.log(JSON.stringify({ event: "practice_feedback_invalid" }));
     return json(502, { error: "malformed_json" });
   }
