@@ -37,6 +37,7 @@ import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.t
 import { filterSlotsByPreferredRange } from '../services/bookableSlots.ts'
 import { useBookingDraft } from '../state/booking.tsx'
 import { useSession } from '../state/session.tsx'
+import { useToast } from '../state/toast.tsx'
 
 const steps = ['Choose Date & Time', 'Review & Confirm'] as const
 const STALE_SLOT_MESSAGE = 'This slot was just taken'
@@ -94,6 +95,7 @@ export function BookPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const { account, status, user } = useSession()
+  const { pushToast } = useToast()
   const location = useLocation()
   const { draft, updateDraft, resetDraft } = useBookingDraft()
   const [creating, setCreating] = useState(false)
@@ -372,6 +374,14 @@ export function BookPage() {
         endsAtUtc: booking.endsAtUtc,
         displayTimezone: booking.displayTimezone,
         timezone: booking.displayTimezone,
+      })
+      pushToast({
+        title: 'Booking submitted',
+        message: 'Request sent. You’ll get a popup when the interviewer accepts or rejects.',
+        tone: 'success',
+        href: '/candidate/interviews',
+        actionLabel: 'My interviews',
+        durationMs: 8000,
       })
       navigate(`/candidate/booking/confirmation?bookingId=${booking.id}`)
     } catch (err) {

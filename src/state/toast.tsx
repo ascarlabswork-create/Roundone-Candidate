@@ -1,14 +1,36 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 
-type Toast = { id: number; message: string }
+export type ToastTone = 'default' | 'success' | 'warning' | 'danger' | 'info'
+
+export type ToastInput =
+  | string
+  | {
+      message: string
+      title?: string
+      tone?: ToastTone
+      href?: string
+      actionLabel?: string
+      durationMs?: number
+    }
+
+export type Toast = {
+  id: number
+  message: string
+  title?: string
+  tone: ToastTone
+  href?: string
+  actionLabel?: string
+}
 
 type ToastContextValue = {
   toasts: Toast[]
-  pushToast: (message: string) => void
+  pushToast: (input: ToastInput) => void
   dismissToast: (id: number) => void
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null)
+
+let toastSeq = 0
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
@@ -18,10 +40,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const pushToast = useCallback(
-    (message: string) => {
-      const id = Date.now()
-      setToasts((current) => [...current, { id, message }])
-      window.setTimeout(() => dismissToast(id), 2800)
+    (input: ToastInput) => {
+      const id = Date.now() * 100 + (toastSeq++ % 100)
+      const normalized =
+        typeof input === 'string'
+          ? { message: input, tone: 'default' as const }
+          : {
+              message: input.message,
+              title: input.title,
+              tone: input.tone ?? 'default',
+              href: input.href,
+              actionLabel: input.actionLabel,
+            }
+      const durationMs =
+        typeof input === 'string'
+          ? 2800
+          : (input.durationMs ?? (input.href ? 9000 : 2800))
+      setToasts((current) => [...current, { id, ...normalized }])
+      window.setTimeout(() => dismissToast(id), durationMs)
     },
     [dismissToast],
   )

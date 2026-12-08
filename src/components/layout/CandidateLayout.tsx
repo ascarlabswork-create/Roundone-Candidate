@@ -11,6 +11,7 @@ import { useSession } from '../../state/session.tsx'
 import { useToast } from '../../state/toast.tsx'
 import { AuthModal } from '../auth/AuthModal.tsx'
 import { Button } from '../ui/Button.tsx'
+import { ToastStack } from '../ui/ToastStack.tsx'
 import { Footer } from './Footer.tsx'
 import { Logo } from './Logo.tsx'
 import { Navbar, SignedInDesktopBar } from './Navbar.tsx'
@@ -56,6 +57,7 @@ export function CandidateLayout() {
           <Outlet />
         </main>
         {onWelcome ? <AuthModal /> : null}
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </div>
     )
   }
@@ -76,18 +78,7 @@ export function CandidateLayout() {
         <Footer />
       </div>
       <AuthModal />
-      <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-col gap-2">
-        {toasts.map((toast) => (
-          <button
-            key={toast.id}
-            type="button"
-            className="pointer-events-auto rounded-xl bg-navy-950 px-4 py-3 text-left text-sm text-white shadow-lg"
-            onClick={() => dismissToast(toast.id)}
-          >
-            {toast.message}
-          </button>
-        ))}
-      </div>
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }
