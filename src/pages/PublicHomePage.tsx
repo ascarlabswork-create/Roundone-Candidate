@@ -7,10 +7,9 @@ import { useAuthModal } from '../state/authModal.tsx'
 import { cn } from '../lib/cn.ts'
 
 const steps = [
-  { n: '1', title: 'Share your goal', body: 'Resume upload or target job — we learn who you should practice with.', tone: 'from-coral-500 to-sky-500' },
-  { n: '2', title: 'Book a live human round', body: 'Match with a professional and join a real-time video mock interview.', tone: 'from-sky-500 to-mint-500' },
-  { n: '3', title: 'Practice with AI', body: 'Between bookings, sharpen answers with AI mocks and prep plans.', tone: 'from-violet-500 to-coral-500' },
-  { n: '4', title: 'Improve with feedback', body: 'Scores and notes you can reuse before the next interview.', tone: 'from-amber-500 to-rose-500' },
+  { n: '1', title: 'Pick your skills', body: 'Tell us what you want to practice.' },
+  { n: '2', title: 'Find an interviewer', body: 'Compare matching skills and times.' },
+  { n: '3', title: 'Request a slot', body: 'Review the details before you confirm.' },
 ]
 
 const features = [
@@ -103,27 +102,21 @@ export function PublicHomePage() {
         </div>
       </section>
 
-      <section id="how-it-works" className="scroll-mt-24 border-b border-black/[0.05] py-16 sm:py-20">
+      <section id="how-it-works" className="scroll-mt-24 border-b border-black/[0.05] bg-[#f5f8fc] py-16 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <p className="text-sm font-semibold text-coral-600">How it works</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#101c35]">Four steps to a stronger round</h2>
-          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#101c35]">Three steps to book a mock</h2>
+          <div className="mt-10 grid gap-5 sm:grid-cols-3">
             {steps.map((step) => (
-              <Card key={step.n} className="overflow-hidden border-black/[0.06] p-0 shadow-none">
-                <div className={cn('h-1.5 bg-gradient-to-r', step.tone)} />
-                <div className="p-5">
-                  <span
-                    className={cn(
-                      'inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br text-sm font-bold text-white',
-                      step.tone,
-                    )}
-                  >
-                    {step.n}
-                  </span>
-                  <h3 className="mt-4 font-semibold text-navy-950">{step.title}</h3>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">{step.body}</p>
-                </div>
-              </Card>
+              <div
+                key={step.n}
+                className="rounded-2xl border border-black/[0.04] bg-white px-6 py-7 shadow-[0_10px_30px_-18px_rgba(16,28,53,0.35)]"
+              >
+                <h3 className="text-lg font-semibold tracking-tight text-[#101c35]">
+                  {step.n}. {step.title}
+                </h3>
+                <p className="mt-2 text-sm leading-6 text-slate-500">{step.body}</p>
+              </div>
             ))}
           </div>
         </div>
