@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, CheckCircle2, ChevronDown, Clock3, FileText, ListChecks, Search, Target, Zap } from 'lucide-react'
+import { ArrowRight, ChevronDown, Clock3, Search } from 'lucide-react'
 import { Button } from '../components/ui/Button.tsx'
 import { Card, TextInput } from '../components/ui/primitives.tsx'
 import {
@@ -14,126 +14,118 @@ import { getCandidatePreferencesIfPresent, getCandidateSkills } from '../service
 import { useSession } from '../state/session.tsx'
 import { cn } from '../lib/cn.ts'
 
-const KINDS: Array<ResourceKind | 'All'> = ['All', 'Guide', 'Template', 'Checklist', 'Drill', 'Article']
+const SEARCH_EXAMPLES = ['Python', 'SQL', 'System design', 'Behavioral'] as const
 
-const KIND_META: Record<
-  ResourceKind,
-  { label: string; hint: string; icon: typeof BookOpen; tone: string; chip: string }
-> = {
-  Guide: {
-    label: 'Guide',
-    hint: 'Step-by-step playbook',
-    icon: BookOpen,
-    tone: 'text-sky-800',
-    chip: 'bg-sky-50 text-sky-800 ring-sky-100',
-  },
-  Template: {
-    label: 'Template',
-    hint: 'Fill-in structure',
-    icon: FileText,
-    tone: 'text-indigo-800',
-    chip: 'bg-indigo-50 text-indigo-800 ring-indigo-100',
-  },
-  Checklist: {
-    label: 'Checklist',
-    hint: 'Quick to-dos',
-    icon: ListChecks,
-    tone: 'text-emerald-800',
-    chip: 'bg-emerald-50 text-emerald-800 ring-emerald-100',
-  },
-  Drill: {
-    label: 'Drill',
-    hint: 'Timed practice',
-    icon: Zap,
-    tone: 'text-orange-800',
-    chip: 'bg-orange-50 text-orange-800 ring-orange-100',
-  },
-  Article: {
-    label: 'Article',
-    hint: 'Short read',
-    icon: Target,
-    tone: 'text-slate-700',
-    chip: 'bg-slate-100 text-slate-700 ring-slate-200',
-  },
+const KIND_FILTERS: Array<{ value: ResourceKind | 'All'; label: string }> = [
+  { value: 'All', label: 'All' },
+  { value: 'Guide', label: 'Guides' },
+  { value: 'Template', label: 'Templates' },
+  { value: 'Checklist', label: 'Checklists' },
+  { value: 'Drill', label: 'Drills' },
+  { value: 'Article', label: 'Articles' },
+]
+
+const KIND_CHIP: Record<ResourceKind, string> = {
+  Guide: 'bg-sky-50 text-sky-800',
+  Template: 'bg-violet-50 text-violet-800',
+  Checklist: 'bg-emerald-50 text-emerald-800',
+  Drill: 'bg-teal-50 text-teal-800',
+  Article: 'bg-indigo-50 text-indigo-800',
 }
 
-function matchReason(score: number) {
-  if (score >= 5) return 'Best match for you'
-  if (score >= 3) return 'Fits your skills'
-  return 'Good for most candidates'
+const OPEN_LABEL: Record<ResourceKind, string> = {
+  Guide: 'Open guide',
+  Template: 'Open template',
+  Checklist: 'Open checklist',
+  Drill: 'Open drill',
+  Article: 'Open article',
+}
+
+const BROWSE_PREVIEW = 3
+const CODING_GUIDE_ID = 'coding-narration'
+
+function matchedSkillLabel(resource: CandidateResource, query: string) {
+  const q = query.trim().toLowerCase()
+  if (!q) return null
+  const skill = resource.skills.find((item) => item.toLowerCase().includes(q) || q.includes(item.toLowerCase()))
+  if (skill) return skill
+  const type = resource.interviewTypes.find((item) => item.toLowerCase().includes(q) || q.includes(item.toLowerCase()))
+  if (type) return type
+  return null
 }
 
 function ResourceCard({
   resource,
-  reason,
+  query,
   open,
   onToggle,
+  reason,
 }: {
   resource: CandidateResource
-  reason?: string
+  query: string
   open: boolean
   onToggle: () => void
+  reason?: string
 }) {
-  const meta = KIND_META[resource.kind]
-  const Icon = meta.icon
+  const matchLabel = matchedSkillLabel(resource, query)
 
   return (
-    <Card className="overflow-hidden border-slate-200/90 p-0 shadow-sm">
-      <div className="p-4 sm:p-5">
+    <div id={`resource-card-${resource.id}`} className="h-full">
+      <Card className="flex h-full flex-col border-slate-200/90 p-5 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1', meta.chip)}>
-            <Icon className="h-3.5 w-3.5" aria-hidden />
-            {meta.label}
+          <span className={cn('rounded-full px-2.5 py-1 text-xs font-semibold', KIND_CHIP[resource.kind])}>
+            {resource.kind}
           </span>
           <span className="inline-flex items-center gap-1 text-xs text-slate-500">
             <Clock3 className="h-3.5 w-3.5" aria-hidden />
-            {resource.minutes} min
+            {resource.minutes} min read
           </span>
           {reason ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-100">
-              <CheckCircle2 className="h-3 w-3" aria-hidden />
+            <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800">
               {reason}
             </span>
           ) : null}
         </div>
 
-        <h2 className="mt-3 text-base font-semibold tracking-tight text-navy-950 sm:text-lg">{resource.title}</h2>
-        <p className="mt-1.5 text-sm leading-6 text-slate-600">{resource.summary}</p>
-        <p className="mt-1 text-xs text-slate-500">{meta.hint}</p>
+        <h3 className="mt-3 text-base font-semibold tracking-tight text-navy-950">{resource.title}</h3>
+        <p className="mt-2 flex-1 text-sm leading-6 text-slate-600">{resource.summary}</p>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        {matchLabel ? (
+          <p className="mt-3 text-sm font-medium text-sky-800">Matches skill: {matchLabel}</p>
+        ) : null}
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={onToggle}
+            className="inline-flex items-center gap-1 text-sm font-semibold text-sky-700 hover:text-sky-900"
+            aria-expanded={open}
+          >
+            {OPEN_LABEL[resource.kind]}
+            <ArrowRight className="h-4 w-4" aria-hidden />
+          </button>
           {resource.action ? (
-            <Link to={resource.action.to}>
-              <Button size="sm">{resource.action.label}</Button>
+            <Link to={resource.action.to} className="text-sm font-medium text-slate-600 hover:text-navy-950">
+              {resource.action.label}
             </Link>
           ) : null}
-          <Button size="sm" variant={open ? 'secondary' : 'outline'} onClick={onToggle} aria-expanded={open}>
-            <ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} aria-hidden />
-            {open ? 'Hide how-to' : 'Show how-to'}
-          </Button>
         </div>
-      </div>
 
-      {open ? (
-        <div className="border-t border-slate-100 bg-slate-50/80 px-4 py-4 sm:px-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">How to use this</p>
-          <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm leading-6 text-slate-700">
-            {resource.steps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-          {(resource.skills.length > 0 || resource.interviewTypes.length > 0) && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {[...resource.interviewTypes, ...resource.skills.slice(0, 6)].map((tag) => (
-                <span key={tag} className="rounded-full bg-white px-2.5 py-1 text-xs text-slate-600 ring-1 ring-slate-200">
-                  {tag}
-                </span>
+        {open ? (
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <p className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              How to use this
+            </p>
+            <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm leading-6 text-slate-700">
+              {resource.steps.map((step) => (
+                <li key={step}>{step}</li>
               ))}
-            </div>
-          )}
-        </div>
-      ) : null}
-    </Card>
+            </ol>
+          </div>
+        ) : null}
+      </Card>
+    </div>
   )
 }
 
@@ -142,7 +134,9 @@ export function ResourcesPage() {
   const [skills, setSkills] = useState<string[]>([])
   const [interviewType, setInterviewType] = useState('')
   const [kind, setKind] = useState<ResourceKind | 'All'>('All')
+  const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
+  const [showAll, setShowAll] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -173,181 +167,271 @@ export function ResourcesPage() {
   )
 
   const ranked = useMemo(() => rankResourcesForCandidate(signal, CANDIDATE_RESOURCES.length), [signal])
-  const forYou = useMemo(() => ranked.filter((item) => item.score >= 3).slice(0, 3), [ranked])
-  const forYouIds = useMemo(() => new Set(forYou.map((item) => item.resource.id)), [forYou])
+  const scoreById = useMemo(() => new Map(ranked.map((item) => [item.resource.id, item.score])), [ranked])
 
-  const browse = useMemo(() => {
-    const filtered = filterResources({ kind, query })
-    const scoreById = new Map(ranked.map((item) => [item.resource.id, item.score]))
-    return filtered
-      .filter((resource) => !forYouIds.has(resource.id) || query.trim().length > 0 || kind !== 'All')
-      .sort((a, b) => (scoreById.get(b.id) ?? 0) - (scoreById.get(a.id) ?? 0) || a.title.localeCompare(b.title))
-  }, [forYouIds, kind, query, ranked])
+  const filtered = useMemo(() => {
+    const rows = filterResources({ kind, query })
+    return [...rows].sort(
+      (a, b) => (scoreById.get(b.id) ?? 0) - (scoreById.get(a.id) ?? 0) || a.title.localeCompare(b.title),
+    )
+  }, [kind, query, scoreById])
 
-  const focusBits = [signal.role, ...skills.slice(0, 3)].filter(Boolean)
-  const kindCounts = useMemo(() => {
-    const counts: Record<string, number> = { All: CANDIDATE_RESOURCES.length }
-    for (const resource of CANDIDATE_RESOURCES) {
-      counts[resource.kind] = (counts[resource.kind] ?? 0) + 1
-    }
-    return counts
-  }, [])
+  const searching = query.trim().length > 0
+  const previewMode = !searching && kind === 'All' && !showAll
+  const visible = previewMode ? filtered.slice(0, BROWSE_PREVIEW) : filtered
+  const totalCount = CANDIDATE_RESOURCES.length
+
+  function runSearch(nextQuery: string) {
+    const trimmed = nextQuery.trim()
+    setDraft(trimmed)
+    setQuery(trimmed)
+    setShowAll(true)
+    setOpenId(null)
+  }
+
+  function clearSearch() {
+    setDraft('')
+    setQuery('')
+    setOpenId(null)
+  }
+
+  function revealAllResources() {
+    clearSearch()
+    setKind('All')
+    setShowAll(true)
+    setOpenId(null)
+  }
+
+  function openCodingGuide() {
+    clearSearch()
+    setKind('All')
+    setShowAll(true)
+    setOpenId(CODING_GUIDE_ID)
+    window.setTimeout(() => {
+      document.getElementById(`resource-card-${CODING_GUIDE_ID}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 50)
+  }
+
+  function onSearchSubmit(event: FormEvent) {
+    event.preventDefault()
+    runSearch(draft)
+  }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-800">Resources</p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-navy-950 sm:text-3xl">
-          Prep help you can use in a few minutes
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
-          Short guides, templates, and drills for interview prep. Open one, follow the steps, then practice or book a
-          mock.
-        </p>
-      </header>
-
-      {focusBits.length > 0 ? (
-        <div className="mt-6 rounded-2xl border border-slate-200 bg-white px-4 py-3.5 sm:px-5">
-          <p className="text-sm text-slate-700">
-            Showing ideas for <span className="font-medium text-navy-950">{focusBits.join(' · ')}</span>
+    <div className="min-h-full bg-[#f5f8fc]">
+      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+        <header>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#2563eb]">Interview prep</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#0f1c3f] sm:text-4xl">Interview resources</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
+            Find short guides, templates, and drills for the interview you’re preparing for.
           </p>
-          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
-            <Link to="/candidate/profile" className="font-medium text-sky-800 hover:underline">
-              Edit profile
-            </Link>
-            <Link to="/candidate/preparation" className="font-medium text-sky-800 hover:underline">
-              Open AI Prep
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 text-sm text-amber-950 sm:px-5">
-          Add your role and skills so we can suggest the most useful resources first.{' '}
-          <Link to="/candidate/welcome" className="font-semibold underline underline-offset-2">
-            Complete setup
-          </Link>
-        </div>
-      )}
+        </header>
 
-      <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <label htmlFor="resource-search" className="text-sm font-medium text-navy-950">
-          Search
-        </label>
-        <div className="relative mt-2">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-          <TextInput
-            id="resource-search"
-            value={query}
-            placeholder="Try coding, behavioral, system design, SQL…"
-            className="pl-10"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
-
-        <p className="mt-4 text-sm font-medium text-navy-950">Type</p>
-        <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Resource type">
-          {KINDS.map((item) => {
-            const active = kind === item
-            const count = kindCounts[item] ?? 0
-            const hint = item === 'All' ? 'Everything' : KIND_META[item].hint
-            return (
-              <button
-                key={item}
-                type="button"
-                onClick={() => setKind(item)}
-                className={cn(
-                  'rounded-xl border px-3 py-2 text-left transition',
-                  active
-                    ? 'border-sky-600 bg-sky-600 text-white shadow-sm'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white',
-                )}
+        <section className="mt-8 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+          <form onSubmit={onSearchSubmit}>
+            <label htmlFor="resource-search" className="text-sm font-semibold text-[#0f1c3f]">
+              Search interview resources
+            </label>
+            <p className="mt-1 text-sm text-slate-600">
+              Search by skill, interview round, or topic. This only searches the resource library.
+            </p>
+            <div className="mt-4 flex items-stretch gap-2 rounded-xl border border-slate-200 bg-white p-1.5 focus-within:border-sky-300 focus-within:ring-2 focus-within:ring-sky-100">
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden
+                />
+                <TextInput
+                  id="resource-search"
+                  value={draft}
+                  placeholder="e.g. Python, behavioral, system design"
+                  className="h-11 border-0 bg-transparent pl-10 pr-2 shadow-none focus-visible:ring-0"
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              </div>
+              <Button
+                type="submit"
+                size="md"
+                className="h-11 shrink-0 rounded-lg bg-[#2563eb] px-5 shadow-none hover:bg-[#1d4ed8]"
+                style={{ backgroundImage: 'none' }}
               >
-                <span className="block text-sm font-semibold">{item === 'All' ? 'All' : KIND_META[item].label}</span>
-                <span className={cn('block text-[11px]', active ? 'text-sky-100' : 'text-slate-500')}>
-                  {hint} · {count}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
+                Search
+              </Button>
+            </div>
+          </form>
 
-      {forYou.length > 0 && !query.trim() && kind === 'All' ? (
-        <section className="mt-8">
-          <h2 className="text-lg font-semibold text-navy-950">Start here</h2>
-          <p className="mt-1 text-sm text-slate-600">Top picks based on your role and skills.</p>
-          <div className="mt-4 space-y-3">
-            {forYou.map(({ resource, score }) => (
-              <ResourceCard
-                key={resource.id}
-                resource={resource}
-                reason={matchReason(score)}
-                open={openId === resource.id}
-                onToggle={() => setOpenId((current) => (current === resource.id ? null : resource.id))}
-              />
-            ))}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-slate-600">Try:</span>
+            {SEARCH_EXAMPLES.map((example) => {
+              const active = query.trim().toLowerCase() === example.toLowerCase()
+              return (
+                <button
+                  key={example}
+                  type="button"
+                  onClick={() => runSearch(example)}
+                  className={cn(
+                    'rounded-full border px-3 py-1.5 text-sm font-medium transition',
+                    active
+                      ? 'border-sky-600 bg-sky-50 text-sky-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50',
+                  )}
+                >
+                  {example}
+                </button>
+              )
+            })}
           </div>
         </section>
-      ) : null}
 
-      <section className="mt-8">
-        <h2 className="text-lg font-semibold text-navy-950">
-          {query.trim() || kind !== 'All' ? 'Results' : forYou.length > 0 ? 'More resources' : 'All resources'}
-        </h2>
-        <p className="mt-1 text-sm text-slate-600">
-          {browse.length === 0
-            ? 'Nothing matched. Try a different word or type.'
-            : `${browse.length} resource${browse.length === 1 ? '' : 's'}`}
-        </p>
+        <section className="mt-8">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <h2 className="text-xl font-semibold tracking-tight text-[#0f1c3f]">
+              {searching ? `Results for “${query.trim()}”` : 'Browse resources'}
+            </h2>
+            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
+              <span>
+                {filtered.length} resource{filtered.length === 1 ? '' : 's'}
+              </span>
+              {searching ? (
+                <button type="button" onClick={clearSearch} className="font-semibold text-[#2563eb] hover:underline">
+                  Clear search
+                </button>
+              ) : null}
+            </div>
+          </div>
 
-        <div className="mt-4 space-y-3">
-          {browse.length === 0 ? (
-            <Card className="border-dashed border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
-              No resources match that search. Clear the filters or try “coding”, “behavioral”, or “system design”.
-              <div className="mt-3">
+          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Resource type">
+            {KIND_FILTERS.map((item) => {
+              const active = kind === item.value
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => {
+                    setKind(item.value)
+                    setOpenId(null)
+                  }}
+                  className={cn(
+                    'rounded-full px-3.5 py-2 text-sm font-semibold transition',
+                    active ? 'bg-[#2563eb] text-white shadow-sm' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50',
+                  )}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {filtered.length === 0 ? (
+            <Card className="mt-5 border-dashed border-slate-200 bg-white p-5 text-sm text-slate-600">
+              <p className="font-medium text-navy-950">No resources matched that search.</p>
+              <p className="mt-2">
+                Try a broader topic like coding, or reset the type filter to All
+                {searching ? ', then Clear search' : ''}.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    setQuery('')
                     setKind('All')
+                    if (searching) clearSearch()
                   }}
                 >
-                  Clear filters
+                  Reset filters
                 </Button>
+                <button type="button" className="text-sm font-semibold text-[#2563eb] hover:underline" onClick={() => runSearch('coding')}>
+                  Try “coding”
+                </button>
               </div>
             </Card>
           ) : (
-            browse.map((resource) => (
-              <ResourceCard
-                key={resource.id}
-                resource={resource}
-                open={openId === resource.id}
-                onToggle={() => setOpenId((current) => (current === resource.id ? null : resource.id))}
-              />
-            ))
-          )}
-        </div>
-      </section>
+            <>
+              <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {visible.map((resource) => {
+                  const score = scoreById.get(resource.id) ?? 0
+                  const reason =
+                    !searching && score >= 5 ? 'Strong match' : !searching && score >= 3 ? 'For you' : undefined
+                  return (
+                    <ResourceCard
+                      key={resource.id}
+                      resource={resource}
+                      query={query}
+                      reason={reason}
+                      open={openId === resource.id}
+                      onToggle={() => setOpenId((current) => (current === resource.id ? null : resource.id))}
+                    />
+                  )
+                })}
+                {searching && filtered.length > 0 && filtered.length < 3 ? (
+                  <Card className="border-sky-100 bg-sky-50/70 p-5 text-sm text-slate-700">
+                    <h3 className="font-semibold text-navy-950">Want a different result?</h3>
+                    <p className="mt-2 leading-6">
+                      Try a broader topic like coding or pick another suggested search above.
+                    </p>
+                  </Card>
+                ) : null}
+              </div>
 
-      <section className="mt-10 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-5 sm:px-5">
-        <h2 className="text-base font-semibold text-navy-950">Not sure where to begin?</h2>
-        <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm leading-6 text-slate-700">
-          <li>Pick a resource that matches the interview type you care about.</li>
-          <li>Open “Show how-to” and follow the steps once.</li>
-          <li>Use the button on the card to practice with AI or book a live mock.</li>
-        </ol>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Link to="/candidate/practice">
-            <Button size="sm" variant="outline">
-              AI Practice
-            </Button>
-          </Link>
-          <Link to="/candidate/find">
-            <Button size="sm">Find an interviewer</Button>
-          </Link>
-        </div>
-      </section>
+              {previewMode && filtered.length > BROWSE_PREVIEW ? (
+                <div className="mt-5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowAll(true)}
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#2563eb] hover:underline"
+                  >
+                    See all {totalCount} resources
+                    <ArrowRight className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+              ) : null}
+
+              {!previewMode && filtered.length < totalCount ? (
+                <div className="mt-5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={revealAllResources}
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#2563eb] hover:underline"
+                  >
+                    See all {totalCount} resources
+                    <ArrowRight className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+              ) : null}
+            </>
+          )}
+        </section>
+
+        <section className="mt-10 rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-slate-50 p-5 sm:p-6">
+          <h2 className="text-lg font-semibold text-[#0f1c3f]">Not sure where to start?</h2>
+          <p className="mt-1 text-sm text-slate-600">Preparing for a coding round? Follow this example path.</p>
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={openCodingGuide}
+              className="flex items-center justify-between gap-2 rounded-xl border border-white bg-white px-4 py-3 text-left text-sm font-semibold text-navy-950 shadow-sm hover:border-sky-200"
+            >
+              <span>1. Read the coding guide</span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-sky-700" aria-hidden />
+            </button>
+            <Link
+              to="/candidate/practice/coding?start=1"
+              className="flex items-center justify-between gap-2 rounded-xl border border-white bg-white px-4 py-3 text-sm font-semibold text-navy-950 shadow-sm hover:border-sky-200"
+            >
+              <span>2. Try a drill in AI Practice</span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-sky-700" aria-hidden />
+            </Link>
+            <Link
+              to="/candidate/practice/mock?fresh=1&type=Coding"
+              className="flex items-center justify-between gap-2 rounded-xl border border-white bg-white px-4 py-3 text-sm font-semibold text-navy-950 shadow-sm hover:border-sky-200"
+            >
+              <span>3. Run an AI mock interview</span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-sky-700" aria-hidden />
+            </Link>
+          </div>
+        </section>
+      </div>
     </div>
   )
 }
