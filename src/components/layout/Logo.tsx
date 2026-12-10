@@ -15,12 +15,10 @@ export function Logo({
       <span
         className={cn(
           'flex h-8 w-8 items-center justify-center rounded-xl text-sm font-black shadow-sm',
-          inverted
-            ? 'bg-white text-violet-700'
-            : 'bg-gradient-to-br from-coral-600 via-violet-500 to-mint-500 text-white',
+          inverted ? 'bg-white text-[#2563eb]' : 'bg-[#2563eb] text-white',
         )}
       >
-        1
+        J
       </span>
       {compact ? null : (
         <span

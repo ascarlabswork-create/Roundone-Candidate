@@ -11,12 +11,9 @@ import { Logo } from './Logo.tsx'
 import { Sidebar } from './Sidebar.tsx'
 
 const publicNav = [
-  { label: 'Home', to: '/' },
-  { label: 'Demo', hash: 'demo' },
-  { label: 'How It Works', hash: 'how-it-works' },
-  { label: 'Features', hash: 'features' },
-  { label: 'Stories', hash: 'testimonials' },
-  { label: 'Contact', to: '/contact' },
+  { label: 'How it works', hash: 'how-it-works' },
+  { label: 'AI Practice', to: '/candidate/practice' },
+  { label: 'Resources', to: '/candidate/resources' },
 ] as const
 
 function PublicNavItem({
@@ -135,10 +132,15 @@ export function Navbar() {
           ))}
         </nav>
         <div className="hidden items-center gap-3 lg:flex">
-          <button type="button" className="text-sm font-medium text-navy-800 hover:text-coral-700" onClick={() => openAuth('login')}>
-            Sign In
+          <button type="button" className="text-sm font-medium text-slate-600 hover:text-navy-950" onClick={() => openAuth('login')}>
+            Sign in
           </button>
-          <Button size="sm" onClick={() => openAuth('register')}>
+          <Button
+            size="sm"
+            className="bg-[#2563eb] shadow-sm hover:bg-[#1d4ed8]"
+            style={{ backgroundImage: 'none' }}
+            onClick={() => openAuth('register')}
+          >
             Get started
           </Button>
         </div>
@@ -166,9 +168,14 @@ export function Navbar() {
             ))}
             <div className="mt-3 flex gap-2">
               <Button variant="outline" fullWidth onClick={() => openAuth('login')}>
-                Sign In
+                Sign in
               </Button>
-              <Button fullWidth onClick={() => openAuth('register')}>
+              <Button
+                fullWidth
+                className="bg-[#2563eb] hover:bg-[#1d4ed8]"
+                style={{ backgroundImage: 'none' }}
+                onClick={() => openAuth('register')}
+              >
                 Get started
               </Button>
             </div>
