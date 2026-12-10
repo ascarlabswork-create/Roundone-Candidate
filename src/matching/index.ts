@@ -5,7 +5,12 @@ export {
   rankInterviewers,
   scoreInterviewer,
 } from './score.ts'
-export { recommendMatchedInterviewers, MATCHING_RESULT_LIMIT, type RecommendedMatch } from './recommend.ts'
+export {
+  recommendMatchedInterviewers,
+  enrichRecommendedBooking,
+  MATCHING_RESULT_LIMIT,
+  type RecommendedMatch,
+} from './recommend.ts'
 export { looksLikeNaturalLanguage } from './aiModel.ts'
 export { loadMatchingCatalog, loadMatchingInterviewer } from './catalog.ts'
 export {

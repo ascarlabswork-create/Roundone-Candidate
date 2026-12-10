@@ -22,7 +22,7 @@ function SkillChip({
   }
   return (
     <span
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${tones[tone]}`}
+      className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${tones[tone]}`}
     >
       <span aria-hidden="true">{marker}</span>
       <span className="truncate">{skill}</span>
@@ -32,27 +32,22 @@ function SkillChip({
 
 function SkillGroup({
   label,
-  description,
   skills,
   tone,
   marker,
 }: {
   label: string
-  description: string
   skills: string[]
   tone: 'matched' | 'missing' | 'additional'
   marker: string
 }) {
   if (skills.length === 0) return null
   return (
-    <div>
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-0.5 text-xs text-slate-500">{description}</p>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {skills.map((skill) => (
-          <SkillChip key={`${tone}-${skill}`} skill={skill} tone={tone} marker={marker} />
-        ))}
-      </div>
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      {skills.map((skill) => (
+        <SkillChip key={`${tone}-${skill}`} skill={skill} tone={tone} marker={marker} />
+      ))}
     </div>
   )
 }
@@ -61,27 +56,14 @@ export function SkillMatchPanel({ skillMatch }: { skillMatch: SkillMatchDetail }
   const summary = skillOverlapSummary(skillMatch)
 
   return (
-    <div className="mt-4 space-y-4 rounded-lg border border-slate-100 bg-slate-50/80 p-3 sm:p-4">
-      {summary ? <p className="text-sm font-semibold text-navy-950">{summary}</p> : null}
+    <div className="mt-3 space-y-2 rounded-lg border border-slate-100 bg-slate-50/80 px-3 py-2.5">
+      {summary ? <p className="text-xs font-semibold text-navy-950 sm:text-sm">{summary}</p> : null}
 
-      <SkillGroup
-        label="Matched"
-        description="Skills you match"
-        skills={skillMatch.matchedSkills}
-        tone="matched"
-        marker="🟢"
-      />
-      <SkillGroup
-        label="Missing"
-        description="Skills you may want covered"
-        skills={skillMatch.candidateMissingSkills}
-        tone="missing"
-        marker="🔴"
-      />
+      <SkillGroup label="Matched" skills={skillMatch.matchedSkills} tone="matched" marker="🟢" />
+      <SkillGroup label="Missing" skills={skillMatch.candidateMissingSkills} tone="missing" marker="🔴" />
       <SkillGroup
         label="Additional"
-        description="Additional interviewer skills"
-        skills={skillMatch.interviewerExtraSkills}
+        skills={skillMatch.interviewerExtraSkills.slice(0, 6)}
         tone="additional"
         marker="⚪"
       />
@@ -101,69 +83,70 @@ export function SkillMatchCard({
   const percentLabel = formatSkillPercentLabel(skillMatch.percent)
   const roleLine = [interviewer.currentRole, interviewer.company].filter(Boolean).join(' @ ')
   const profileTo = `/candidate/interviewers/${interviewer.id}?from=matches`
+  const bookingCopy = bookingStatusMessage(booking)
 
   return (
-    <article className="flex flex-col rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
-      <div className="flex gap-3 sm:gap-4">
-        <Avatar src={interviewer.photo} name={interviewer.name} size="lg" />
+    <article className="flex flex-col rounded-2xl border border-black/[0.06] bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-4">
+      <div className="flex gap-3">
+        <Avatar src={interviewer.photo} name={interviewer.name} size="md" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
-              <h3 className="truncate text-lg font-semibold text-navy-950">{interviewer.name}</h3>
+              <h3 className="truncate text-base font-semibold text-navy-950 sm:text-lg">{interviewer.name}</h3>
               {interviewer.headline ? (
-                <p className="mt-0.5 line-clamp-2 text-sm text-slate-600">{interviewer.headline}</p>
+                <p className="mt-0.5 line-clamp-1 text-sm text-slate-600">{interviewer.headline}</p>
               ) : null}
-              {roleLine ? <p className="mt-0.5 text-sm text-slate-600">{roleLine}</p> : null}
+              {roleLine ? <p className="mt-0.5 line-clamp-1 text-sm text-slate-600">{roleLine}</p> : null}
             </div>
             {percentLabel ? (
-              <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-sm font-semibold text-emerald-800">
+              <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 sm:text-sm">
                 {percentLabel}% Skill Match
               </span>
             ) : null}
+          </div>
+
+          {/* Book stays above the fold — actions sit with the header, not under long skill lists */}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Link to={`/candidate/interviewers/${interviewer.id}/book`}>
+              <Button size="sm">Book</Button>
+            </Link>
+            <Link to={profileTo}>
+              <Button variant="outline" size="sm">
+                View Profile
+              </Button>
+            </Link>
           </div>
         </div>
       </div>
 
       <SkillMatchPanel skillMatch={skillMatch} />
 
-      {booking === 'ready' ? (
-        <p className="mt-3 text-xs text-slate-500">Matched by skills. A bookable time is open.</p>
-      ) : (
-        <div className="mt-3">
-          <p className="text-sm font-medium text-navy-950">{bookingStatusMessage(booking)?.headline}</p>
-          <p className="text-sm text-slate-600">{bookingStatusMessage(booking)?.detail}</p>
-        </div>
-      )}
-
-      <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
-        <Link to={profileTo} className="sm:w-auto">
-          <Button variant="outline" size="sm" fullWidth>
-            View Profile
-          </Button>
-        </Link>
-        <Link to={`/candidate/interviewers/${interviewer.id}/book`} className="sm:w-auto">
-          <Button size="sm" fullWidth>
-            Book
-          </Button>
-        </Link>
-      </div>
+      {booking === 'checking' ? (
+        <p className="mt-2 text-xs text-slate-500">Checking open times…</p>
+      ) : booking === 'ready' ? (
+        <p className="mt-2 text-xs text-slate-500">A bookable time is open.</p>
+      ) : bookingCopy ? (
+        <p className="mt-2 text-xs text-slate-500">{bookingCopy.detail}</p>
+      ) : null}
     </article>
   )
 }
 
 export function SkillMatchCardSkeleton() {
   return (
-    <div className="animate-pulse rounded-xl border border-slate-200 bg-white p-5">
-      <div className="flex gap-4">
-        <div className="h-16 w-16 shrink-0 rounded-full bg-slate-200" />
+    <div className="animate-pulse rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex gap-3">
+        <div className="h-12 w-12 shrink-0 rounded-full bg-slate-200" />
         <div className="flex-1 space-y-2">
           <div className="h-5 w-40 rounded bg-slate-200" />
           <div className="h-4 w-56 max-w-full rounded bg-slate-200" />
-          <div className="h-4 w-32 rounded bg-slate-200" />
+          <div className="flex gap-2 pt-1">
+            <div className="h-9 w-20 rounded bg-slate-200" />
+            <div className="h-9 w-28 rounded bg-slate-200" />
+          </div>
         </div>
       </div>
-      <div className="mt-4 h-24 rounded-lg bg-slate-100" />
-      <div className="mt-4 h-9 rounded bg-slate-100" />
+      <div className="mt-3 h-16 rounded-lg bg-slate-100" />
     </div>
   )
 }

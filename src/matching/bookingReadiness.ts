@@ -1,7 +1,7 @@
 import { filterSlotsByPreferredRange, type UtcBookableSlot } from '../services/bookableSlots.ts'
 
 /** Booking offer on a skill match. Skill overlap is decided separately. */
-export type BookingReadiness = 'ready' | 'no_service' | 'no_availability' | 'outside_range'
+export type BookingReadiness = 'checking' | 'ready' | 'no_service' | 'no_availability' | 'outside_range'
 
 export function classifyBookingReadiness(input: {
   serviceCount: number
@@ -23,7 +23,7 @@ export function classifyBookingReadiness(input: {
 }
 
 export function bookingStatusMessage(readiness: BookingReadiness): { headline: string; detail: string } | null {
-  if (readiness === 'ready') return null
+  if (readiness === 'ready' || readiness === 'checking') return null
   if (readiness === 'no_service') {
     return { headline: 'Matched by skills', detail: 'Open booking to pick a time from their calendar.' }
   }

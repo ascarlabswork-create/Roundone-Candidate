@@ -5,6 +5,7 @@ import { applyPublicServices, type MatchingCatalogPerson } from './catalog.ts'
 import type { MatchResult } from '../types.ts'
 import type { BookingReadiness } from './bookingReadiness.ts'
 import { describeBookingReadiness } from './liveAvailability.ts'
+import { dedupeSkills } from './skills.ts'
 import {
   matchInterviewersBySkills,
   skillMatchRowToCatalogPerson,
@@ -24,14 +25,25 @@ export type RecommendedMatch = {
 }
 
 /**
+ * Resolve skills for the match RPC without blocking on profile/resume when the
+ * Find form already provided an explicit skill list.
+ */
+async function skillsForRecommendation(sessionSkills: string[]): Promise<string[]> {
+  const typed = dedupeSkills(sessionSkills)
+  if (typed.length > 0) return typed
+  return resolveMatchingCandidateSkills(sessionSkills)
+}
+
+/**
  * Skill-only recommendations via secure match_interviewers_by_skills RPC.
- * Does not use is_listed, availability, services, or other non-skill factors.
+ * Returns as soon as skill matches + services are ready. Booking readiness is
+ * filled in as `checking` — call `enrichRecommendedBooking` to finish it.
  */
 export async function recommendMatchedInterviewers(
   prefs: MatchingPreferences,
-  displayTimezone?: string | null,
+  _displayTimezone?: string | null,
 ): Promise<RecommendedMatch[]> {
-  const candidateSkills = await resolveMatchingCandidateSkills(prefs.skills)
+  const candidateSkills = await skillsForRecommendation(prefs.skills)
   if (candidateSkills.length === 0) return []
 
   let rows
@@ -50,7 +62,7 @@ export async function recommendMatchedInterviewers(
     console.error('match service lookup failed', error)
   }
 
-  const recommended = limited.map((row) => {
+  return limited.map((row) => {
     const interviewer = applyPublicServices(
       skillMatchRowToCatalogPerson(row),
       services.filter((service) => service.interviewerProfileId === row.interviewerProfileId),
@@ -59,10 +71,19 @@ export async function recommendMatchedInterviewers(
       interviewer,
       match: skillMatchRowToMatchResult(row),
       candidateSkills,
+      booking: 'checking' as const,
     }
   })
+}
 
-  // Booking readiness is additive — never fail the skill-match page if slots lookup errors.
+/** Fill booking readiness after skill matches are already on screen. */
+export async function enrichRecommendedBooking(
+  recommended: RecommendedMatch[],
+  prefs: MatchingPreferences,
+  displayTimezone?: string | null,
+): Promise<RecommendedMatch[]> {
+  if (recommended.length === 0) return recommended
+
   const booking = await Promise.all(
     recommended.map(async (item) => {
       try {
