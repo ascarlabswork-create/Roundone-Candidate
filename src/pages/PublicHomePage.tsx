@@ -1,4 +1,4 @@
-import { Bot, ClipboardList, FileSearch, Target, Users, Video } from 'lucide-react'
+import { Bot, ClipboardList, FileSearch, Play, Target, Users, Video } from 'lucide-react'
 import { ProductDemoShowcase } from '../components/marketing/ProductDemoShowcase.tsx'
 import { TestimonialsMarquee } from '../components/marketing/TestimonialsMarquee.tsx'
 import { Button } from '../components/ui/Button.tsx'
@@ -13,12 +13,12 @@ const steps = [
 ]
 
 const features = [
-  { icon: Video, title: 'Live human mock interviews', body: 'One-to-one video sessions with working professionals.', iconBg: 'bg-rose-50 text-rose-500', ring: 'ring-rose-100' },
+  { icon: Video, title: 'Live human mock interviews', body: 'One-to-one video sessions with working professionals.', iconBg: 'bg-sky-50 text-sky-700', ring: 'ring-sky-100' },
   { icon: Users, title: 'Interviewer matching', body: 'Ranked fits with clear skill-overlap reasons.', iconBg: 'bg-mint-50 text-mint-600', ring: 'ring-emerald-100' },
-  { icon: Target, title: 'Job-specific preparation', body: 'Align sessions with a posting or company.', iconBg: 'bg-coral-100 text-coral-600', ring: 'ring-coral-100' },
-  { icon: FileSearch, title: 'Resume skill analysis', body: 'Skills extracted from what you actually wrote.', iconBg: 'bg-sky-100 text-sky-600', ring: 'ring-sky-100' },
-  { icon: Bot, title: 'AI mock interviews', body: 'Timed practice with written feedback between live rounds.', iconBg: 'bg-violet-100 text-violet-600', ring: 'ring-violet-100' },
-  { icon: ClipboardList, title: 'Performance tracking', body: 'History, scores, and progress over time.', iconBg: 'bg-amber-50 text-amber-500', ring: 'ring-amber-100' },
+  { icon: Target, title: 'Job-specific preparation', body: 'Align sessions with a posting or company.', iconBg: 'bg-blue-50 text-blue-700', ring: 'ring-blue-100' },
+  { icon: FileSearch, title: 'Resume skill analysis', body: 'Skills extracted from what you actually wrote.', iconBg: 'bg-slate-100 text-slate-700', ring: 'ring-slate-200' },
+  { icon: Bot, title: 'AI mock interviews', body: 'Timed practice with written feedback between live rounds.', iconBg: 'bg-indigo-50 text-indigo-700', ring: 'ring-indigo-100' },
+  { icon: ClipboardList, title: 'Performance tracking', body: 'History, scores, and progress over time.', iconBg: 'bg-amber-50 text-amber-600', ring: 'ring-amber-100' },
 ]
 
 function scrollToId(id: string) {
@@ -31,27 +31,70 @@ export function PublicHomePage() {
   return (
     <div className="public-surface text-[#1d1d1f]">
       <section id="home" className="public-hero scroll-mt-24 border-b border-black/[0.05]">
-        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24 lg:py-28">
-          <div className="mx-auto max-w-3xl text-center">
-            <p className="inline-flex rounded-full border border-violet-200 bg-white/90 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-violet-700 shadow-sm">
-              Live mock interviews with professionals
-            </p>
-            <h1 className="mt-6 text-4xl font-bold tracking-tight text-[#101c35] sm:text-5xl lg:text-6xl lg:leading-[1.05]">
-              Your next interview starts with{' '}
-              <span className="text-gradient-brand">confidence.</span>
-            </h1>
-            <p className="mt-5 text-lg leading-8 text-slate-600">
-              Book live mock interviews with experienced professionals first — then use AI practice and feedback to keep
-              improving between rounds.
-            </p>
-            <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row">
-              <Button size="lg" onClick={() => openAuth('register')}>
-                Book a mock interview
-              </Button>
-              <Button size="lg" variant="outline" onClick={() => scrollToId('demo')}>
-                Watch the demo
-              </Button>
+        <div className="mx-auto max-w-6xl px-4 pb-14 pt-12 sm:px-6 sm:pb-16 sm:pt-16 lg:pt-20">
+          <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-12">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#2563eb]">Live mock interviews</p>
+              <h1 className="mt-4 max-w-xl text-4xl font-bold tracking-tight text-[#0f1c3f] sm:text-5xl lg:text-[3.25rem] lg:leading-[1.08]">
+                Practice with a real interviewer.
+              </h1>
+              <p className="mt-5 max-w-lg text-base leading-7 text-slate-600 sm:text-lg sm:leading-8">
+                Find someone who knows your role and skills. Pick a time that works and practice before the real thing.
+              </p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+                <Button
+                  size="lg"
+                  className="bg-[#2563eb] shadow-md shadow-blue-600/25 hover:bg-[#1d4ed8] disabled:bg-slate-300"
+                  style={{ backgroundImage: 'none' }}
+                  onClick={() => openAuth('register')}
+                >
+                  Find an interviewer
+                </Button>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  className="border-slate-200 text-[#2563eb] hover:border-blue-200 hover:bg-blue-50"
+                  onClick={() => scrollToId('demo')}
+                >
+                  Watch the demo
+                </Button>
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => scrollToId('demo')}
+              className="group relative aspect-[4/3] w-full overflow-hidden rounded-[1.5rem] bg-[#101c35] text-left shadow-[0_28px_60px_-28px_rgba(16,28,53,0.55)] transition hover:scale-[1.01] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+              aria-label="Watch the JobRound demo"
+            >
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgba(37,99,235,0.35),transparent_55%)]"
+              />
+              <div className="relative flex h-full flex-col justify-between p-6 sm:p-8">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">JobRound demo</p>
+                <div className="flex flex-1 items-center justify-center">
+                  <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-[#2563eb] text-white shadow-lg shadow-blue-600/40 transition group-hover:scale-105">
+                    <Play className="h-7 w-7 fill-current" aria-hidden />
+                  </span>
+                </div>
+                <p className="text-lg font-semibold text-white sm:text-xl">Watch the candidate walkthrough</p>
+              </div>
+            </button>
+          </div>
+
+          <div id="how-it-works" className="mt-12 grid scroll-mt-24 gap-4 sm:mt-14 sm:grid-cols-3 sm:gap-5">
+            {steps.map((step) => (
+              <div
+                key={step.n}
+                className="rounded-2xl border border-black/[0.04] bg-white px-6 py-7 shadow-[0_10px_30px_-18px_rgba(16,28,53,0.28)]"
+              >
+                <h2 className="text-lg font-semibold tracking-tight text-[#0f1c3f]">
+                  {step.n}. {step.title}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">{step.body}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -59,8 +102,8 @@ export function PublicHomePage() {
       <section id="demo" className="scroll-mt-24 border-b border-black/[0.05] bg-white py-16 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
-            <p className="text-sm font-semibold text-violet-600">Platform demo</p>
-            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#101c35]">See how JobRound.ai works</h2>
+            <p className="text-sm font-semibold text-[#2563eb]">Platform demo</p>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0f1c3f]">See how JobRound.ai works</h2>
             <p className="mt-3 text-slate-600">
               Auto-playing walkthrough — live human booking first, then matching, AI practice, and feedback.
             </p>
@@ -71,61 +114,10 @@ export function PublicHomePage() {
         </div>
       </section>
 
-      <section id="quote" className="public-section-quote scroll-mt-24 border-b border-black/[0.05] py-16 sm:py-20">
-        <div className="mx-auto max-w-4xl px-4 text-center sm:px-6">
-          <p className="inline-flex items-center gap-2 rounded-full border border-violet-200/80 bg-white/90 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-violet-700 shadow-sm">
-            Career growth
-          </p>
-          <blockquote className="relative mt-6 overflow-hidden rounded-[1.75rem] border border-white/80 bg-white/90 px-6 py-10 text-left shadow-[0_28px_70px_-36px_rgba(79,70,229,0.45)] sm:px-12 sm:py-12 sm:text-center">
-            <div
-              className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-coral-500 via-violet-500 to-sky-400"
-              aria-hidden
-            />
-            <div
-              className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-violet-400/20 blur-3xl"
-              aria-hidden
-            />
-            <div
-              className="pointer-events-none absolute -bottom-12 -left-8 h-36 w-36 rounded-full bg-sky-400/20 blur-3xl"
-              aria-hidden
-            />
-            <p className="relative text-2xl font-bold leading-snug tracking-tight text-[#101c35] sm:text-3xl sm:leading-tight">
-              Don&apos;t just prepare for interviews.{' '}
-              <span className="text-gradient-brand">Experience them, practice them,</span> and improve with every
-              conversation.
-            </p>
-          </blockquote>
-          <p className="mx-auto mt-6 max-w-2xl text-base leading-7 text-slate-600">
-            Confidence comes from repetition with structure — live human rounds first, then focused practice before it
-            counts.
-          </p>
-        </div>
-      </section>
-
-      <section id="how-it-works" className="scroll-mt-24 border-b border-black/[0.05] bg-[#f5f8fc] py-16 sm:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <p className="text-sm font-semibold text-coral-600">How it works</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#101c35]">Three steps to book a mock</h2>
-          <div className="mt-10 grid gap-5 sm:grid-cols-3">
-            {steps.map((step) => (
-              <div
-                key={step.n}
-                className="rounded-2xl border border-black/[0.04] bg-white px-6 py-7 shadow-[0_10px_30px_-18px_rgba(16,28,53,0.35)]"
-              >
-                <h3 className="text-lg font-semibold tracking-tight text-[#101c35]">
-                  {step.n}. {step.title}
-                </h3>
-                <p className="mt-2 text-sm leading-6 text-slate-500">{step.body}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
       <section id="features" className="public-section-sky scroll-mt-24 border-b border-black/[0.05] py-16 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <p className="text-sm font-semibold text-sky-600">Features</p>
-          <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#101c35]">Built for serious preparation</h2>
+          <p className="text-sm font-semibold text-sky-700">Features</p>
+          <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0f1c3f]">Built for serious preparation</h2>
           <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {features.map((item) => (
               <Card
@@ -147,8 +139,10 @@ export function PublicHomePage() {
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <p className="text-sm font-semibold text-mint-600">By role</p>
-            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#101c35]">How different tracks use JobRound.ai</h2>
-            <p className="mt-3 text-slate-600">Stories grouped by role — no individual names, just the kind of preparation each track needs.</p>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0f1c3f]">How different tracks use JobRound.ai</h2>
+            <p className="mt-3 text-slate-600">
+              Stories grouped by role — no individual names, just the kind of preparation each track needs.
+            </p>
           </div>
           <div className="mt-10">
             <TestimonialsMarquee />
@@ -156,22 +150,27 @@ export function PublicHomePage() {
         </div>
       </section>
 
-      <section id="get-started" className="public-cta-gradient scroll-mt-24 py-16 text-white sm:py-20">
+      <section id="get-started" className="scroll-mt-24 bg-[#101c35] py-16 text-white sm:py-20">
         <div className="mx-auto max-w-3xl px-4 text-center sm:px-6">
           <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">Your next opportunity deserves better preparation.</h2>
-          <p className="mt-4 text-base leading-7 text-blue-100">
+          <p className="mt-4 text-base leading-7 text-slate-300">
             Book a live mock with a real interviewer, then sharpen with AI practice between sessions.
           </p>
           <Button
             size="lg"
-            className="mt-8 bg-white text-violet-700 shadow-lg hover:bg-violet-50"
+            className="mt-8 bg-[#2563eb] text-white shadow-lg hover:bg-[#1d4ed8]"
+            style={{ backgroundImage: 'none' }}
             onClick={() => openAuth('register')}
           >
-            Book a mock interview
+            Find an interviewer
           </Button>
-          <p className="mt-6 text-sm text-blue-200/90">
+          <p className="mt-6 text-sm text-slate-400">
             Already have an account?{' '}
-            <button type="button" className="font-semibold text-white underline underline-offset-2" onClick={() => openAuth('login')}>
+            <button
+              type="button"
+              className="font-semibold text-white underline underline-offset-2"
+              onClick={() => openAuth('login')}
+            >
               Sign in
             </button>
           </p>
