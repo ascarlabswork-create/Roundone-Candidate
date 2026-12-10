@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { CANDIDATE_WELCOME_PATH, postAuthPath } from '../lib/postAuthPath.ts'
+import { CANDIDATE_HOME_PATH, postAuthPath } from '../lib/postAuthPath.ts'
 import { useSession } from './session.tsx'
 
 export type AuthModalTab = 'login' | 'register'
@@ -24,7 +24,7 @@ export function AuthModalProvider({ children }: { children: ReactNode }) {
 
   const [open, setOpen] = useState(false)
   const [tab, setTabState] = useState<AuthModalTab>('login')
-  const [nextPath, setNextPath] = useState(CANDIDATE_WELCOME_PATH)
+  const [nextPath, setNextPath] = useState(CANDIDATE_HOME_PATH)
 
   useEffect(() => {
     if (authParam === 'login' || authParam === 'register') {
@@ -59,7 +59,7 @@ export function AuthModalProvider({ children }: { children: ReactNode }) {
   }, [authParam, params, setParams])
 
   const openAuth = useCallback(
-    (nextTab: AuthModalTab = 'login', next: string = CANDIDATE_WELCOME_PATH) => {
+    (nextTab: AuthModalTab = 'login', next: string = CANDIDATE_HOME_PATH) => {
       setTabState(nextTab)
       setNextPath(postAuthPath(next))
       setOpen(true)
