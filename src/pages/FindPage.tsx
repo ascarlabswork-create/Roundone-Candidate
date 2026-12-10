@@ -108,7 +108,14 @@ export function FindPage() {
     return () => window.clearTimeout(intentTimer.current)
   }, [])
 
-  async function persistFindPreferences() {
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    const rangeError = preferredDateRangeError(form.preferredDate, form.preferredDateEnd)
+    if (rangeError) {
+      setDateError(rangeError)
+      return
+    }
+    setDateError(null)
     const skills = uniqueCandidateSkillWording(form.skills)
     const next = {
       ...form,
@@ -119,38 +126,25 @@ export function FindPage() {
       budget: 0,
       language: '',
     }
-    try {
-      await Promise.all([
-        updateCandidatePreferences({
-          skills,
-          preferredDate: form.preferredDate || null,
-          preferredDateEnd: form.preferredDateEnd || null,
-          preferredTimeWindow: form.preferredTime || null,
-        }),
-        // Merge Find skills into the profile — never replace the full skill list with this search only.
-        skills.length > 0
-          ? getCandidateSkills()
-              .then((existing) => updateCandidateSkills(mergeUniqueSkills(existing, skills)))
-              .catch(() => updateCandidateSkills(skills))
-          : Promise.resolve([]),
-      ])
-    } catch {
-      // Matching still uses the in-session skills if the preference row cannot be saved.
-    }
+    // Navigate immediately — do not wait on preference/skill writes.
     setPreferences(next)
-    return next
-  }
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    const rangeError = preferredDateRangeError(form.preferredDate, form.preferredDateEnd)
-    if (rangeError) {
-      setDateError(rangeError)
-      return
-    }
-    setDateError(null)
-    await persistFindPreferences()
     navigate('/candidate/matches')
+    void Promise.all([
+      updateCandidatePreferences({
+        skills,
+        preferredDate: form.preferredDate || null,
+        preferredDateEnd: form.preferredDateEnd || null,
+        preferredTimeWindow: form.preferredTime || null,
+      }),
+      // Merge Find skills into the profile — never replace the full skill list with this search only.
+      skills.length > 0
+        ? getCandidateSkills()
+            .then((existing) => updateCandidateSkills(mergeUniqueSkills(existing, skills)))
+            .catch(() => updateCandidateSkills(skills))
+        : Promise.resolve([]),
+    ]).catch(() => {
+      // Matching still uses the in-session skills if the preference row cannot be saved.
+    })
   }
 
   const canSubmit =

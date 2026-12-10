@@ -6,6 +6,7 @@ import type { MatchResult } from '../types.ts'
 import type { BookingReadiness } from './bookingReadiness.ts'
 import { describeBookingReadiness } from './liveAvailability.ts'
 import { getOwnInterviewerProfileId } from '../services/ownInterviewer.ts'
+import { dedupeSkills } from './skills.ts'
 import {
   matchInterviewersBySkills,
   skillMatchRowToCatalogPerson,
@@ -23,20 +24,30 @@ export type RecommendedMatch = {
   match: MatchResult
   /** Final candidate skill set used for this recommendation. */
   candidateSkills: string[]
-  /** Always `ready` for returned matches — unbookable profiles are omitted. */
+  /** Separate from the skill score. Missing service or slots does not remove the match. */
   booking: BookingReadiness
 }
 
 /**
- * Skill-ranked recommendations via match_interviewers_by_skills, then keep only
- * interviewers who currently have a bookable open slot (so Find → Matches never
- * offers a Book path that ends in an empty calendar).
+ * Resolve skills for the match RPC without blocking on profile/resume when the
+ * Find form already provided an explicit skill list.
+ */
+async function skillsForRecommendation(sessionSkills: string[]): Promise<string[]> {
+  const typed = dedupeSkills(sessionSkills)
+  if (typed.length > 0) return typed
+  return resolveMatchingCandidateSkills(sessionSkills)
+}
+
+/**
+ * Skill-ranked recommendations via match_interviewers_by_skills.
+ * Returns quickly with `booking: 'checking'`. Call `enrichRecommendedBooking`
+ * to keep only interviewers who currently have a bookable open slot.
  */
 export async function recommendMatchedInterviewers(
   prefs: MatchingPreferences,
-  displayTimezone?: string | null,
+  _displayTimezone?: string | null,
 ): Promise<RecommendedMatch[]> {
-  const candidateSkills = await resolveMatchingCandidateSkills(prefs.skills)
+  const candidateSkills = await skillsForRecommendation(prefs.skills)
   if (candidateSkills.length === 0) return []
 
   let rows
@@ -63,7 +74,7 @@ export async function recommendMatchedInterviewers(
     console.error('match service lookup failed', error)
   }
 
-  const recommended = scan.map((row) => {
+  return scan.map((row) => {
     const interviewer = applyPublicServices(
       skillMatchRowToCatalogPerson(row),
       services.filter((service) => service.interviewerProfileId === row.interviewerProfileId),
@@ -72,8 +83,21 @@ export async function recommendMatchedInterviewers(
       interviewer,
       match: skillMatchRowToMatchResult(row),
       candidateSkills,
+      booking: 'checking' as const,
     }
   })
+}
+
+/**
+ * Fill booking readiness after skill matches are on screen, then keep only
+ * bookable interviewers so Find → Matches never offers an empty calendar.
+ */
+export async function enrichRecommendedBooking(
+  recommended: RecommendedMatch[],
+  prefs: MatchingPreferences,
+  displayTimezone?: string | null,
+): Promise<RecommendedMatch[]> {
+  if (recommended.length === 0) return recommended
 
   const booking = await Promise.all(
     recommended.map(async (item) => {
