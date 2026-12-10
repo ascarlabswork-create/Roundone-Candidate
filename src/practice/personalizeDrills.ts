@@ -215,19 +215,13 @@ function personalizeQuestion(
   if (focusSkills.length === 0) return question
   const focus = focusSkills.slice(0, 3).join(', ')
   const roleBit = targetRole.trim() ? ` for a ${targetRole.trim()} role` : ''
-  const primary = focusSkills[0]
   const grounding =
     index === 0
       ? `\n\nGround your answer in your experience with ${focus}${roleBit}. Prefer concrete examples from projects where you used these skills.`
       : `\n\nWhere it helps, connect the answer to ${focus}.`
-  const starterCode =
-    question.kind === 'coding' && primary
-      ? `// Prefer ${primary} (or note the language you use)\n${question.starterCode ?? ''}`
-      : question.starterCode
   return {
     ...question,
     prompt: `${question.prompt}${grounding}`,
-    starterCode,
   }
 }
 

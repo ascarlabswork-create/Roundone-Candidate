@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BookOpen, History, Mic, Sparkles, Target, Timer, TrendingUp } from 'lucide-react'
 import { Button } from '../components/ui/Button.tsx'
-import { Badge, Card, FieldLabel, PageHeader, TextArea } from '../components/ui/primitives.tsx'
+import { Badge, Card, PageHeader, TextArea } from '../components/ui/primitives.tsx'
 import { getPracticeProgress } from '../services/practiceProgress.ts'
 import {
   PRACTICE_DRILLS,
@@ -10,9 +10,15 @@ import {
   isAttemptedAnswer,
   practiceTypeFromSlug,
   practiceTypeSlug,
+  starterForLanguage,
   type PracticeDrill,
   type PracticeQuestion,
 } from '../data/practiceDrills.ts'
+import {
+  DrillAnswerWorkspace,
+  initialCodingLanguage,
+} from '../components/practice/DrillAnswerWorkspace.tsx'
+import type { CodingLanguage } from '../practice/codingLanguages.ts'
 import type { InterviewType } from '../data/catalogs.ts'
 import {
   buildSkillDrillCards,
@@ -49,6 +55,8 @@ type SavedPractice = {
   notes: string
   checked: string[]
   answers: Record<string, string>
+  languages?: Record<string, CodingLanguage>
+  structured?: Record<string, Record<string, string>>
   recap: SessionAnswer[]
   endsAt: number | null
 }
@@ -64,8 +72,14 @@ function formatClock(totalSeconds: number) {
   return `${mm}:${ss}`
 }
 
-function emptyAnswers(drill: PracticeDrill): Record<string, string> {
-  return Object.fromEntries(drill.questions.map((question) => [question.id, question.starterCode ?? '']))
+function emptyAnswers(drill: PracticeDrill, language: CodingLanguage): Record<string, string> {
+  return Object.fromEntries(
+    drill.questions.map((question) => [question.id, starterForLanguage(question, language)]),
+  )
+}
+
+function emptyLanguages(drill: PracticeDrill, language: CodingLanguage): Record<string, CodingLanguage> {
+  return Object.fromEntries(drill.questions.map((question) => [question.id, language]))
 }
 
 function secondsLeft(endsAt: number | null) {
@@ -423,6 +437,8 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const autoStart = params.get('start') === '1'
+  const focusSkill = (params.get('skill') ?? '').trim()
+  const defaultLanguage = initialCodingLanguage(focusSkill)
   const saved = readSessionJson<SavedPractice | null>(storageKey(drill.type), null)
   const initial = saved?.version === 1 && saved.type === drill.type ? saved : null
   const canResume = Boolean(initial?.started && !initial.done)
@@ -435,7 +451,13 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
   const [notes, setNotes] = useState(() => (canResume ? (initial?.notes ?? '') : ''))
   const [checked, setChecked] = useState<string[]>(() => (canResume ? (initial?.checked ?? []) : []))
   const [answers, setAnswers] = useState<Record<string, string>>(
-    () => (canResume && initial?.answers ? initial.answers : emptyAnswers(drill)),
+    () => (canResume && initial?.answers ? initial.answers : emptyAnswers(drill, defaultLanguage)),
+  )
+  const [languages, setLanguages] = useState<Record<string, CodingLanguage>>(
+    () => (canResume && initial?.languages ? initial.languages : emptyLanguages(drill, defaultLanguage)),
+  )
+  const [structured, setStructured] = useState<Record<string, Record<string, string>>>(
+    () => (canResume && initial?.structured ? initial.structured : {}),
   )
   const [recap, setRecap] = useState<SessionAnswer[]>(() => (canResume ? (initial?.recap ?? []) : startFresh ? [] : (initial?.recap ?? [])))
   const [endsAt, setEndsAt] = useState<number | null>(() => {
@@ -470,6 +492,8 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
       notes,
       checked,
       answers,
+      languages,
+      structured,
       recap,
       endsAt,
       ...next,
@@ -494,13 +518,17 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
 
   function beginSession() {
     const nextEnds = Date.now() + drill.durationMin * 60_000
+    const nextAnswers = emptyAnswers(drill, defaultLanguage)
+    const nextLanguages = emptyLanguages(drill, defaultLanguage)
     finishingRef.current = false
     setStarted(true)
     setDone(false)
     setIndex(0)
     setRevealed(false)
     setRecap([])
-    setAnswers(emptyAnswers(drill))
+    setAnswers(nextAnswers)
+    setLanguages(nextLanguages)
+    setStructured({})
     setChecked([])
     setNotes('')
     setEndsAt(nextEnds)
@@ -512,7 +540,9 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
       revealed: false,
       notes: '',
       checked: [],
-      answers: emptyAnswers(drill),
+      answers: nextAnswers,
+      languages: nextLanguages,
+      structured: {},
       recap: [],
       endsAt: nextEnds,
     })
@@ -533,9 +563,9 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
 
   useEffect(() => {
     if (!started) return
-    persist({ started, done, index, revealed, notes, checked, answers, recap, endsAt })
+    persist({ started, done, index, revealed, notes, checked, answers, languages, structured, recap, endsAt })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, done, index, revealed, notes, checked, answers, recap, endsAt])
+  }, [started, done, index, revealed, notes, checked, answers, languages, structured, recap, endsAt])
 
   function submitCurrent() {
     if (!question || !isAttemptedAnswer(question, answerText)) return
@@ -581,6 +611,11 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
         />
         <Card className="mt-8 p-6">
           <p className="text-sm leading-6 text-slate-600">{drill.summary}</p>
+          {drill.type === 'Coding' || drill.type === 'Data Structures & Algorithms' || drill.type === 'Frontend' ? (
+            <p className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-950">
+              Coding workspace includes language selection, Run, and Run tests (JavaScript & Python execute in-browser).
+            </p>
+          ) : null}
           <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-slate-700">
             {drill.questions.map((item) => (
               <li key={item.id}>{item.title}</li>
@@ -711,22 +746,21 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
           <p className="mt-3 text-sm leading-6 text-slate-700">{question.prompt}</p>
 
           <div className="mt-5">
-            <FieldLabel htmlFor="practice-answer">{question.kind === 'coding' ? 'Your code / approach' : 'Your answer'}</FieldLabel>
-            <TextArea
-              id="practice-answer"
+            <DrillAnswerWorkspace
+              drill={drill}
+              question={question}
               value={answerText}
-              onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                  event.preventDefault()
-                  submitCurrent()
-                }
+              preferredSkill={focusSkill || null}
+              disabled={revealed}
+              language={languages[question.id] ?? defaultLanguage}
+              structured={structured[question.id] ?? {}}
+              onLanguageChange={(next) => {
+                setLanguages((current) => ({ ...current, [question.id]: next }))
               }}
-              className={question.kind === 'coding' ? 'min-h-48 font-mono text-[13px]' : 'min-h-40'}
-              placeholder={question.kind === 'coding' ? 'Write your approach or code here…' : 'Write your answer here…'}
-              spellCheck={question.kind !== 'coding'}
+              onChange={(next) => setAnswers((current) => ({ ...current, [question.id]: next }))}
+              onStructuredChange={(next) => setStructured((current) => ({ ...current, [question.id]: next }))}
+              onCtrlEnter={submitCurrent}
             />
-            <p className="mt-1 text-xs text-slate-500">Ctrl+Enter to submit</p>
           </div>
 
           {revealed && coverage ? (

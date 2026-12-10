@@ -1,11 +1,19 @@
 import { INTERVIEW_TYPES, type InterviewType } from './catalogs.ts'
+import type { CodingStarters, CodingTestCase } from '../practice/codingLanguages.ts'
 
 export type PracticeQuestion = {
   id: string
   title: string
   prompt: string
   kind: 'coding' | 'written'
+  /** Legacy single starter — prefer `starters.javascript` when present. */
   starterCode?: string
+  /** Multi-language starters for coding drills. */
+  starters?: CodingStarters
+  /** Entry function name used by Run / Test. */
+  functionName?: string
+  /** Hidden tests for coding drills. */
+  tests?: CodingTestCase[]
   expectedPoints: Array<{ label: string; keywords: string[] }>
   followUp: string
   modelOutline: string
@@ -29,11 +37,22 @@ export function practiceTypeFromSlug(slug: string | undefined): InterviewType | 
   return INTERVIEW_TYPES.find((type) => practiceTypeSlug(type) === normalized) ?? null
 }
 
+export function starterForLanguage(question: PracticeQuestion, language: string) {
+  const fromMap = question.starters?.[language as keyof NonNullable<PracticeQuestion['starters']>]
+  if (fromMap?.trim()) return fromMap
+  return question.starterCode ?? ''
+}
+
 export function isAttemptedAnswer(question: PracticeQuestion, text: string) {
   const trimmed = text.trim()
   if (!trimmed) return false
-  const starter = question.starterCode?.trim()
-  if (starter && trimmed === starter) return false
+  const starters = [
+    question.starterCode,
+    ...(question.starters ? Object.values(question.starters) : []),
+  ]
+    .map((item) => item?.trim())
+    .filter(Boolean)
+  if (starters.some((starter) => starter === trimmed)) return false
   return true
 }
 
@@ -54,7 +73,7 @@ const BASE_PRACTICE_DRILLS = {
     type: 'Coding',
     durationMin: 15,
     summary: 'Warm up with DSA prompts. Write an approach, then code if you have time.',
-    checklist: ['Clarify input/output', 'State complexity', 'Talk through an example', 'Handle edge cases'],
+    checklist: ['Pick a language', 'Clarify input/output', 'Run tests', 'State complexity'],
     questions: [
       {
         id: 'coding-1',
@@ -62,9 +81,36 @@ const BASE_PRACTICE_DRILLS = {
         kind: 'coding',
         prompt:
           'Given an array of integers and a target, return the indices of two numbers that add up to the target. Assume exactly one solution. Walk through time and space complexity.',
+        functionName: 'twoSum',
+        starters: {
+          javascript: `function twoSum(nums, target) {
+  // return [i, j]
+}`,
+          python: `def twoSum(nums, target):
+    # return [i, j]
+    pass`,
+          java: `class Solution {
+  public int[] twoSum(int[] nums, int target) {
+    // return new int[]{i, j};
+    return new int[]{};
+  }
+}`,
+          cpp: `#include <vector>
+using namespace std;
+
+vector<int> twoSum(vector<int>& nums, int target) {
+  // return {i, j};
+  return {};
+}`,
+        },
         starterCode: `function twoSum(nums, target) {
   // return [i, j]
 }`,
+        tests: [
+          { id: 'ts-1', label: 'Example [2,7,11,15], 9', args: [[2, 7, 11, 15], 9], expected: [0, 1] },
+          { id: 'ts-2', label: 'Example [3,2,4], 6', args: [[3, 2, 4], 6], expected: [1, 2] },
+          { id: 'ts-3', label: 'Example [3,3], 6', args: [[3, 3], 6], expected: [0, 1] },
+        ],
         expectedPoints: [
           { label: 'Hash map for complements', keywords: ['map', 'hash', 'object', 'dict', 'complement'] },
           { label: 'O(n) time', keywords: ['o(n)', 'linear', 'one pass', 'single pass'] },
@@ -79,9 +125,35 @@ const BASE_PRACTICE_DRILLS = {
         kind: 'coding',
         prompt:
           'Given a string containing (), {}, and [], determine if it is valid. Brackets must close in the correct order.',
+        functionName: 'isValid',
+        starters: {
+          javascript: `function isValid(s) {
+  // return boolean
+}`,
+          python: `def isValid(s):
+    # return True/False
+    pass`,
+          java: `class Solution {
+  public boolean isValid(String s) {
+    return false;
+  }
+}`,
+          cpp: `#include <string>
+using namespace std;
+
+bool isValid(string s) {
+  return false;
+}`,
+        },
         starterCode: `function isValid(s) {
   // return boolean
 }`,
+        tests: [
+          { id: 'vp-1', label: '"()" is valid', args: ['()'], expected: true },
+          { id: 'vp-2', label: '"()[]{}" is valid', args: ['()[]{}'], expected: true },
+          { id: 'vp-3', label: '"(]" is invalid', args: ['(]'], expected: false },
+          { id: 'vp-4', label: '"([)]" is invalid', args: ['([)]'], expected: false },
+        ],
         expectedPoints: [
           { label: 'Stack', keywords: ['stack', 'push', 'pop'] },
           { label: 'Matching pairs', keywords: ['match', 'pair', 'map', 'close'] },
@@ -93,9 +165,63 @@ const BASE_PRACTICE_DRILLS = {
       {
         id: 'coding-3',
         title: 'Merge Intervals',
-        kind: 'written',
+        kind: 'coding',
         prompt:
-          'You are given an array of meeting intervals [start, end]. Merge all overlapping intervals and return the result. Explain the algorithm before writing code.',
+          'You are given an array of meeting intervals [start, end]. Merge all overlapping intervals and return the result. Explain complexity after you code.',
+        functionName: 'merge',
+        starters: {
+          javascript: `function merge(intervals) {
+  // return merged [[start,end], ...]
+}`,
+          python: `def merge(intervals):
+    # return merged [[start,end], ...]
+    pass`,
+          java: `class Solution {
+  public int[][] merge(int[][] intervals) {
+    return intervals;
+  }
+}`,
+          cpp: `#include <vector>
+#include <algorithm>
+using namespace std;
+
+vector<vector<int>> merge(vector<vector<int>>& intervals) {
+  return intervals;
+}`,
+        },
+        starterCode: `function merge(intervals) {
+  // return merged [[start,end], ...]
+}`,
+        tests: [
+          {
+            id: 'mi-1',
+            label: 'Overlap merge',
+            args: [
+              [
+                [1, 3],
+                [2, 6],
+                [8, 10],
+                [15, 18],
+              ],
+            ],
+            expected: [
+              [1, 6],
+              [8, 10],
+              [15, 18],
+            ],
+          },
+          {
+            id: 'mi-2',
+            label: 'Touching intervals',
+            args: [
+              [
+                [1, 4],
+                [4, 5],
+              ],
+            ],
+            expected: [[1, 5]],
+          },
+        ],
         expectedPoints: [
           { label: 'Sort by start time', keywords: ['sort', 'start'] },
           { label: 'Merge when overlap', keywords: ['overlap', 'merge', 'max'] },
