@@ -10,7 +10,7 @@ import { Card, EmptyState, ErrorState, Skeleton } from '../ui/primitives.tsx'
 import { formatBookingTime, formatCivilDateWithYear, isoDateInZone } from '../../availability/index.ts'
 import { candidateDisplayTimezone } from '../../lib/candidateTimezone.ts'
 import { useAsync } from '../../lib/useAsync.ts'
-import { recommendMatchedInterviewers } from '../../matching/index.ts'
+import { enrichRecommendedBooking, recommendMatchedInterviewers } from '../../matching/index.ts'
 import { getCandidateDashboard, type CandidateDashboard } from '../../services/candidateDashboard.ts'
 import { interviewStatusLabel } from '../../services/interviewSessions.ts'
 import {
@@ -136,11 +136,11 @@ function RecentInterviewRow({ dashboard }: { dashboard: CandidateDashboard }) {
 function AvailableMatches({ timezone, userId }: { timezone: string; userId: string | undefined }) {
   const [retryNonce, setRetryNonce] = useState(0)
   // Empty preferences → matching falls back to the candidate's saved + resume skills,
-  // and no date filter means "any open slot".
-  const state = useAsync(
-    () => recommendMatchedInterviewers(emptyPreferences, timezone),
-    [userId, timezone, retryNonce],
-  )
+  // and no date filter means "any open slot". Only bookable interviewers are shown.
+  const state = useAsync(async () => {
+    const skillMatches = await recommendMatchedInterviewers(emptyPreferences, timezone)
+    return enrichRecommendedBooking(skillMatches, emptyPreferences, timezone)
+  }, [userId, timezone, retryNonce])
 
   return (
     <div>
@@ -172,7 +172,7 @@ function AvailableMatches({ timezone, userId }: { timezone: string; userId: stri
       {state.status === 'success' && state.data.length === 0 ? (
         <EmptyState
           title="No available interviewers yet"
-          body="We show interviewers who share your skills and have open booking times. Add more skills to widen your matches."
+          body="No interviewers who share your skills have open booking times right now. Try again later or add more skills to widen matches."
           action={
             <Link to="/candidate/find">
               <Button>Find an Interviewer</Button>
