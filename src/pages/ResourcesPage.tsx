@@ -436,14 +436,6 @@ export function ResourcesPage() {
                     />
                   )
                 })}
-                {searching && filtered.length > 0 && filtered.length < 3 ? (
-                  <Card className="border-sky-100 bg-sky-50/70 p-5 text-sm text-slate-700">
-                    <h3 className="font-semibold text-navy-950">Want a different result?</h3>
-                    <p className="mt-2 leading-6">
-                      Try a broader topic like coding or pick another suggested search above.
-                    </p>
-                  </Card>
-                ) : null}
               </div>
 
               {previewMode && filtered.length > BROWSE_PREVIEW ? (
