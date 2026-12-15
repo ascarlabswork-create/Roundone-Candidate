@@ -174,6 +174,13 @@ async function handleNormalize(
     "Never invent roles, skills, interview types, levels, or companies that are not in the vocabulary.",
     "Never invent interviewer skills, experience, reviews, prices, services, availability, or candidate qualifications.",
     "Do not use hiring outcome claims.",
+    "Choose target_role from the candidate skills and intent, not from popular defaults.",
+    "SQL + Power BI / Tableau / Excel → Data Analyst (not ML Engineer).",
+    "PyTorch / TensorFlow / Deep Learning / NLP → ML Engineer.",
+    "Pandas / NumPy / Scikit-learn without deep learning tools → Data Scientist.",
+    "Spark / Airflow / dbt / Kafka → Data Engineer.",
+    "React / TypeScript / Next.js → Frontend Engineer.",
+    "If skills do not clearly support a role, return null for target_role.",
     "If nothing in the vocabulary fits a field, return null for that field.",
     "Return JSON only with keys target_role, candidate_level, skills, interview_type, target_company.",
     "Each object is { value, confidence } where confidence is 0 to 1.",
@@ -474,7 +481,11 @@ async function handlePracticeNextQuestion(
       question,
       answer: answer.length > 0 ? answer.slice(0, 1000) : undefined,
       topic: readString(qRow?.topic ?? row.topic, 40),
-      score: clampInt(fbRow?.score ?? row.score, 1, 10, 0) || null,
+      score: (() => {
+        const raw = fbRow?.score ?? row.score;
+        if (raw == null || raw === "") return null;
+        return clampInt(raw, 0, 10, 0);
+      })(),
       missing_points: readStringList(
         fbRow?.missing_points ?? fbRow?.missingPoints ?? row.missing_points ?? row.missingPoints,
         5,
@@ -522,13 +533,16 @@ async function handlePracticeNextQuestion(
       : "",
     focusDimension ? `Explore a practical technical challenge around: ${focusDimension}.` : "",
     "Generate exactly one next question for question_number.",
-    "Be context-aware: build upon the candidate's prior spoken answers and background.",
-    "If the candidate provided an answer in prior_turns, ask a natural, relevant follow-up that explores depth, trade-offs, or real-world problem solving.",
+    "This is a live, adaptive one-to-one interview. Your most important input is the candidate's MOST RECENT spoken answer in prior_turns.",
+    "React directly to what they actually said: pick a specific claim, tool, technology, metric, or decision they mentioned and probe it deeper, ask 'why', ask for trade-offs, or challenge an edge case. Reference their own words naturally so it feels like a real conversation.",
+    "Vary how you choose each question so it never feels like a fixed list: (a) a natural follow-up drilling into their last answer, (b) a question grounded in one of the candidate's listed skills, or (c) a question about one of their resume projects. Prefer (a) whenever their last answer gives you something concrete to pull on.",
+    "If there are no prior answers yet, open with a warm, natural interview opener grounded in the candidate's strongest listed skill or one of their resume projects (for example, ask them to walk you through a project or their experience with a specific skill).",
     candidateContext.projects.length > 0
       ? `The candidate's resume lists these projects: ${JSON.stringify(candidateContext.projects)}. If you ask about a project, you may ONLY reference one of these exact resume projects. Never invent, rename, or assume any other project, company, achievement, or responsibility.`
       : "Do not ask about a specific named project unless the candidate first mentions one, and never invent a project, company, or achievement.",
+    `Ground every question in the candidate's actual skills: ${JSON.stringify(candidateContext.skills ?? [])}.`,
     "Do NOT invent candidate experience, projects, interviewer identity, company affiliation, or real company interview questions.",
-    "If the candidate struggled on a previous question, ask a clarifying or fundamental question; if they answered strongly, probe deeper or explore architectural trade-offs.",
+    "If the candidate struggled or said they did not know, ask a simpler, more fundamental question on a related area; if they answered strongly, probe deeper or explore architectural trade-offs.",
     "Do not make extreme difficulty swings.",
     "Do not repeat any prior question text. Ground topic strictly to one of the provided skills or interview type.",
     "Do not claim hiring outcomes or that these are official company interview questions.",
@@ -632,12 +646,15 @@ async function handlePracticeFeedback(
   const system = [
     "You are an expert interviewer evaluating one spoken or written candidate answer in a jobround.ai AI practice interview.",
     "This is practice feedback only, not official interviewer feedback, a hiring decision, or a candidate ranking.",
-    "Score 1-10 against expected_focus only:",
+    "Score 0-10 against expected_focus only:",
+    "0 = no technical answer (skip, I don't know, silence, thank you, ask another question, off-topic filler).",
     "1-3 little coverage, 4-6 partial coverage, 7-8 solid with gaps, 9-10 thorough coverage.",
+    "If the candidate refused, skipped, said they do not know, asked for a different question, or gave no relevant content, score MUST be 0.",
+    "Do not give partial credit for honesty alone.",
     "Do not mention hiring, job readiness, employability, percentiles, or guaranteed outcomes.",
     "Do not invent interviewer identity or company evaluations.",
     "Return JSON only: { score, strengths, improvements, missing_points, summary, technical_observations, communication_observations }.",
-    "score is an integer 1-10.",
+    "score is an integer 0-10.",
     "strengths, improvements, missing_points, technical_observations, communication_observations are arrays with at most 5 short strings.",
     "summary is one or two sentences.",
   ].join(" ");
@@ -653,9 +670,9 @@ async function handlePracticeFeedback(
   );
   if (completed instanceof Response) return completed;
 
-  const score = clampInt(completed.score, 1, 10, 0);
+  const score = clampInt(completed.score, 0, 10, 0);
   const summary = readString(completed.summary, 280);
-  if (score < 1 || summary.length < 12 || PRACTICE_BANNED.test(summary)) {
+  if (score < 0 || summary.length < 12 || PRACTICE_BANNED.test(summary)) {
     console.log(JSON.stringify({ event: "practice_feedback_invalid" }));
     return json(502, { error: "malformed_json" });
   }
@@ -705,6 +722,8 @@ async function handleRealtimeSession(
     `You are ${interviewerName}, an experienced, professional AI interviewer at jobround.ai conducting a ${type} interview for a ${role} position.`,
     "Speak in a clear, natural, professional, and concise interviewer tone (1-3 sentences max).",
     "Listen attentively. A short pause means the candidate is thinking. Do not treat it as the end of their answer.",
+    "If the candidate asks you to repeat or rephrase the current question, stay on that same question — do not invent a new one.",
+    "If the candidate says they do not know or wants to skip, acknowledge briefly and move on — do not pressure them.",
     "Do not lecture, preach, or give long speeches.",
     "Do not mention hiring decisions, job guarantees, or real company claims.",
   ].join(" ");
@@ -836,7 +855,10 @@ const RESUME_BANNED =
   /\b(guaranteed|job-ready|hiring probability|employability|will get (you )?hired|recruiter score|ats score)\b/i;
 
 function normalizeResumeHaystack(resumeText: string) {
-  const rawLower = ` ${resumeText.toLowerCase().replace(/\s+/g, " ")} `;
+  const cleaned = resumeText
+    .replace(/(\w)\s*-\s+(\w)/g, "$1-$2")
+    .replace(/([A-Za-z0-9])\s*\/\s*([A-Za-z0-9])/g, "$1/$2");
+  const rawLower = ` ${cleaned.toLowerCase().replace(/\s+/g, " ")} `;
   const alnumHaystack = rawLower.replace(/[^a-z0-9]+/g, "");
   return { rawLower, alnumHaystack };
 }
@@ -852,10 +874,18 @@ function groundedInResume(
   const lower = term.trim().toLowerCase();
   if (lower.length < 2) return false;
   const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const boundary = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`);
-  if (boundary.test(rawLower)) return true;
-  const alnumTerm = lower.replace(/[^a-z0-9]+/g, "");
-  if (alnumTerm.length >= 4 && alnumHaystack.includes(alnumTerm)) return true;
+  if (new RegExp(`(^|[^a-z0-9+#./])${escaped}(s)?([^a-z0-9+#./]|$)`).test(rawLower)) return true;
+  const tokens = lower.split(/[\s/]+/).filter(Boolean);
+  const tail = tokens.at(-1) ?? "";
+  if (tail.length >= 3 && tokens.length > 1) {
+    const escTail = tail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`/(${escTail})(s)?([^a-z0-9+#./]|$)`).test(rawLower)) return true;
+  }
+  // Only collapse punctuation for terms like Node.js / C++ / CI/CD.
+  if (/[^a-z0-9]/i.test(lower)) {
+    const alnumTerm = lower.replace(/[^a-z0-9]+/g, "");
+    if (alnumTerm.length >= 4 && alnumHaystack.includes(alnumTerm)) return true;
+  }
   return false;
 }
 
@@ -884,9 +914,10 @@ async function handleResumeSkillPlan(
     "ABSOLUTE RULE: Never invent, assume, guess, or embellish. Do NOT add a skill, technology, tool, framework, language, project, company, role, responsibility, achievement, certification, or education item that is not actually written in the resume text.",
     "If the resume does not clearly support something, leave it out. Do not pad the output with generic or commonly-expected interview skills.",
     "Distinguish three separate categories precisely:",
-    "1) extracted_skills: skills/languages/frameworks/tools/platforms/domains that are DIRECTLY and literally written in the resume (e.g. a Skills section, a Tools list, or named explicitly).",
-    "2) inferred_skills: skills that are reasonably implied by an EXPLICIT project or experience description in the resume. Each MUST cite the exact project/experience text it was inferred from. Do not infer beyond what the description explicitly says.",
-    "3) interview_topics: interview focus areas DERIVED from the extracted and inferred skills above. Each topic must reference which of those skills it derives from. Do not introduce new technologies here.",
+    "1) extracted_skills: technical skills only — languages, frameworks, libraries, tools, cloud platforms, databases, DevOps, data/ML, and similar technologies that are DIRECTLY and literally written in the resume.",
+    "2) inferred_skills: technical skills that are reasonably implied by an EXPLICIT project or experience description in the resume. Each MUST cite the exact project/experience text it was inferred from. Do not infer beyond what the description explicitly says.",
+    "3) interview_topics: interview focus areas DERIVED from the extracted and inferred technical skills above. Each topic must reference which of those skills it derives from. Do not introduce new technologies here.",
+    "NEVER include soft skills or process words as skills. Exclude Communication, Leadership, Teamwork, Collaboration, Problem Solving, Agile, Scrum, Product Sense, languages like English/Hindi, and similar non-technical items even if they appear on the resume.",
     "Also extract projects (with the technologies each project explicitly mentions), work/internship experiences, and certifications - ONLY as written in the resume.",
     "For every extracted_skill and inferred_skill, include evidence: evidence_type (one of skills_section, project, experience, certification, education, tools, summary) and evidence_detail (the exact resume section title, project name, experience entry, or certification it came from).",
     "Do not claim hiring outcomes, employability, or ATS/recruiter scores.",
@@ -1028,13 +1059,33 @@ async function handleResumeSkillPlan(
     if (interviewTopics.length >= 12) break;
   }
 
+  // Merge local phrase matches so niche stacks (e.g. SAP ABAP) are not lost
+  // when the model returns a sparse grounded list.
+  const local = localResumeSkillPlan(resumeText);
+  if (local && Array.isArray(local.extracted_skills)) {
+    for (const item of local.extracted_skills) {
+      const row = asRecord(item);
+      if (!row) continue;
+      const skill = readString(row.skill, 40);
+      if (skill.length < 2 || RESUME_BANNED.test(skill)) continue;
+      const key = skill.toLowerCase();
+      if (seenSkill.has(key)) continue;
+      seenSkill.add(key);
+      extractedSkills.push({
+        skill,
+        evidence_type: readEvidenceType(row.evidence_type ?? row.evidenceType) || "skills_section",
+        evidence_detail: readString(row.evidence_detail ?? row.evidenceDetail, 160),
+      });
+      if (extractedSkills.length >= 28) break;
+    }
+  }
+
   if (
     extractedSkills.length === 0 &&
     inferredSkills.length === 0 &&
     projects.length === 0 &&
     experiences.length === 0
   ) {
-    const local = localResumeSkillPlan(resumeText);
     if (local) {
       console.log(JSON.stringify({ event: "resume_skill_plan_local" }));
       return json(200, local);
@@ -1067,15 +1118,56 @@ const PREPARE_BANNED =
   /\b(guaranteed|job-ready|hiring probability|employability|will get (you )?hired|definitely be asked|resume is ready|recruiter score)\b/i;
 
 function groundPrepareTopic(value: string, skills: string[], interviewType: string, role: string) {
-  const canonical = matchVocab(value, skills);
+  const trimmed = value.trim().slice(0, 60);
+  const lowered = trimmed.toLowerCase();
+  if (!lowered) return "";
+  const canonical = matchVocab(trimmed, skills);
   if (canonical) return canonical;
-  const lowered = value.trim().toLowerCase();
-  if (lowered && lowered === interviewType.trim().toLowerCase()) return interviewType;
-  if (lowered && lowered === role.trim().toLowerCase()) return role;
-  // Allow short grounded phrases that clearly reference supplied skills/role/type substrings.
+  if (lowered === interviewType.trim().toLowerCase()) return interviewType;
+  if (lowered === role.trim().toLowerCase()) return role;
+  // Keep phrases that clearly reference supplied skills/role/type. Never remap to an unrelated skill.
   const pool = [...skills, interviewType, role].filter(Boolean);
   const hit = pool.find((item) => lowered.includes(item.toLowerCase()) || item.toLowerCase().includes(lowered));
-  return hit ? value.trim().slice(0, 60) : (skills[0] || interviewType || role);
+  return hit ? trimmed : "";
+}
+
+function prepareReasonForTopic(
+  reason: string,
+  topic: string,
+  interviewType: string,
+  role: string,
+) {
+  const cleaned = reason.trim().slice(0, 180);
+  const lowered = cleaned.toLowerCase();
+  const topicTokens = topic
+    .toLowerCase()
+    .split(/[^a-z0-9+#.]+/)
+    .filter((token) => token.length > 2);
+  const mentionsTopic = topicTokens.some((token) => lowered.includes(token));
+  if (cleaned.length >= 8 && mentionsTopic && !PREPARE_BANNED.test(cleaned)) return cleaned;
+  const context = interviewType || role || "interview";
+  return `Practice ${topic} with clear examples tied to your ${context} goals.`.slice(0, 180);
+}
+
+function seedPrepareTopics(skills: string[], interviewType: string, role: string) {
+  const seeded = [];
+  for (const skill of skills.slice(0, 4)) {
+    seeded.push({
+      topic: skill,
+      reason: prepareReasonForTopic("", skill, interviewType, role),
+      priority: seeded.length === 0 ? "high" : "medium",
+    });
+    if (seeded.length >= 4) break;
+  }
+  if (seeded.length === 0 && (interviewType || role)) {
+    const topic = interviewType || role;
+    seeded.push({
+      topic,
+      reason: prepareReasonForTopic("", topic, interviewType, role),
+      priority: "high",
+    });
+  }
+  return seeded;
 }
 
 async function handlePrepare(
@@ -1105,6 +1197,8 @@ async function handlePrepare(
     "Return JSON only: { profile_summary, priority_topics: [{ topic, reason, priority }], interview_focus_areas: string[], practice_recommendations: [{ topic, question_count, difficulty }] }.",
     "priority must be high, medium, or low. difficulty must be beginner, intermediate, or advanced.",
     "question_count must be 3, 5, or 8. Keep arrays short (at most 6 items). Topics should be practiceable.",
+    "Each priority topic must come from the supplied skills when possible, or a short phrase that clearly includes a supplied skill, role, or interview type.",
+    "Each reason must name that same topic and explain why it matters for this candidate's role or interview type. Never use a generic backend or frontend boilerplate that does not fit the topic.",
   ].join(" ");
 
   const completed = await completeJson(apiKey, model, baseUrl, system, { input }, 12000, 0.2);
@@ -1126,15 +1220,20 @@ async function handlePrepare(
     const row = asRecord(item);
     if (!row) continue;
     const topicRaw = readString(row.topic, 60);
-    const reason = readString(row.reason, 180);
+    const reasonRaw = readString(row.reason, 180);
     const priority = readString(row.priority, 16).toLowerCase();
-    if (topicRaw.length < 2 || reason.length < 8 || PREPARE_BANNED.test(reason)) continue;
-    if (!PREPARE_PRIORITIES.includes(priority)) continue;
+    if (topicRaw.length < 2 || !PREPARE_PRIORITIES.includes(priority)) continue;
     const topic = groundPrepareTopic(topicRaw, input.skills, input.interviewType, input.targetRole);
     if (!topic) continue;
+    const reason = prepareReasonForTopic(reasonRaw, topic, input.interviewType, input.targetRole);
+    if (reason.length < 8 || PREPARE_BANNED.test(reason)) continue;
     if (priorityTopics.some((existing) => existing.topic.toLowerCase() === topic.toLowerCase())) continue;
     priorityTopics.push({ topic, reason, priority });
     if (priorityTopics.length >= 6) break;
+  }
+
+  if (priorityTopics.length === 0) {
+    priorityTopics.push(...seedPrepareTopics(input.skills, input.interviewType, input.targetRole));
   }
 
   const focusAreas = readStringList(
@@ -1188,6 +1287,64 @@ async function handlePrepare(
   });
 }
 
+const ATS_IMPROVE_BANNED =
+  /\b(guaranteed|job-ready|hiring probability|employability|will get (you )?hired|recruiter score|ats score)\b/i;
+
+async function handleAtsImprove(
+  body: Record<string, unknown>,
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+) {
+  const resumeText = readString(body.resume_text ?? body.resumeText, 14000);
+  const jobDescription = readString(body.job_description ?? body.jobDescription, 12000);
+  const templateId = readString(body.template_id ?? body.templateId, 24) || "classic";
+  const matchedSkills = readStringList(body.matched_skills ?? body.matchedSkills, 12, 48);
+  const missingSkills = readStringList(body.missing_skills ?? body.missingSkills, 12, 48);
+  const suggestions = readStringList(body.suggestions, 8, 180);
+
+  if (resumeText.length < 60) {
+    return json(400, { error: "insufficient_resume_evidence" });
+  }
+
+  const system = `You rewrite resumes so they look like a real single-column resume ready to paste into Word/Google Docs.
+Rules:
+- Return JSON only: { "improved_text": "..." }
+- Keep the candidate honest: never invent employers, degrees, or tools they did not use.
+- Output MUST look like a real resume: Name, contact line, then SUMMARY, SKILLS, EXPERIENCE, EDUCATION.
+- If a job description is provided, rewrite the summary for that role, put overlapping skills first, and reorder bullets by relevance.
+- Do NOT put coaching meta inside the resume body (no "Matched to JD", "Target keywords", "Gap vs JD", "AI NEXT STEPS").
+- Optionally append a final section titled COACHING NOTES with bullet advice for missing skills.
+- Prefer short bullets with tools + outcomes. No markdown tables.
+- Never use banned marketing claims about hiring probability or ATS score.`;
+
+  const completed = await completeJson(
+    apiKey,
+    model,
+    baseUrl,
+    system,
+    {
+      resume_text: resumeText,
+      job_description: jobDescription || null,
+      template_id: templateId,
+      matched_skills: matchedSkills,
+      missing_skills: missingSkills,
+      suggestions,
+    },
+    20000,
+    0.3,
+  );
+
+  if (completed instanceof Response) return completed;
+  const improved = readString(completed.improved_text ?? completed.improvedText, 14000);
+  if (improved.length < 80 || ATS_IMPROVE_BANNED.test(improved)) {
+    console.log(JSON.stringify({ event: "ats_improve_empty" }));
+    return json(502, { error: "insufficient_resume_evidence" });
+  }
+  console.log(JSON.stringify({ event: "ats_improve_ok", chars: improved.length, has_jd: Boolean(jobDescription) }));
+  return json(200, { improved_text: improved });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
@@ -1233,6 +1390,9 @@ Deno.serve(async (req) => {
   }
   if (readString(body.mode, 32) === "resume_skill_plan") {
     return await handleResumeSkillPlan(body, apiKey, model, baseUrl);
+  }
+  if (readString(body.mode, 32) === "ats_improve") {
+    return await handleAtsImprove(body, apiKey, model, baseUrl);
   }
 
   const prefsRow = asRecord(body.preferences) ?? {};

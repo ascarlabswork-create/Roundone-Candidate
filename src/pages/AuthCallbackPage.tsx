@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { Card } from '../components/ui/primitives.tsx'
 import { Button } from '../components/ui/Button.tsx'
-import { postAuthPath } from '../lib/postAuthPath.ts'
+import { markPasswordRecoveryPending } from '../lib/authRecovery.ts'
+import { CANDIDATE_WELCOME_PATH, postAuthPath } from '../lib/postAuthPath.ts'
 import { applyDetectedTimezone } from '../services/auth.ts'
 import { useSession } from '../state/session.tsx'
 
@@ -20,6 +21,8 @@ export function AuthCallbackPage() {
   const timezoneApplied = useRef(false)
   const hashType = typeof window === 'undefined' ? null : new URLSearchParams(window.location.hash.replace(/^#/, '')).get('type')
   const isRecovery = hashType === 'recovery' || params.get('type') === 'recovery'
+  const isSignupConfirm =
+    hashType === 'signup' || hashType === 'email' || params.get('type') === 'signup' || params.get('type') === 'email'
 
   useEffect(() => {
     const id = window.setTimeout(() => setTimedOut(true), 10_000)
@@ -39,10 +42,14 @@ export function AuthCallbackPage() {
   }, [status, account])
 
   if (status === 'authenticated' && isRecovery) {
+    markPasswordRecoveryPending()
     return <Navigate to="/candidate/update-password" replace />
   }
 
   if (status === 'authenticated' && account) {
+    if (isSignupConfirm && (nextPath === '/' || nextPath === CANDIDATE_WELCOME_PATH)) {
+      return <Navigate to={`${CANDIDATE_WELCOME_PATH}?confirmed=1`} replace />
+    }
     return <Navigate to={nextPath} replace />
   }
 

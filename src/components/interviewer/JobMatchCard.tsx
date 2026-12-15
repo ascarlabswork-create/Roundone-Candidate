@@ -62,7 +62,7 @@ export function JobMatchCard({
 }) {
   const percentLabel = formatSkillPercentLabel(skillMatch.percent)
   const percentValue = Math.max(0, Math.min(100, skillMatch.percent ?? 0))
-  const roleLine = [interviewer.currentRole, interviewer.company].filter(Boolean).join(' @ ')
+  const roleLine = interviewer.currentRole?.trim() || ''
 
   return (
     <article className="flex h-full flex-col rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
@@ -71,6 +71,13 @@ export function JobMatchCard({
         <div className="min-w-0 flex-1">
           <h3 className="break-words text-lg font-semibold text-navy-950">{interviewer.name}</h3>
           {roleLine ? <p className="mt-0.5 break-words text-sm text-slate-600">{roleLine}</p> : null}
+          {interviewer.publicCode ? (
+            <p className="mt-1.5">
+              <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-slate-600">
+                {interviewer.publicCode}
+              </span>
+            </p>
+          ) : null}
           <p className="mt-1 text-sm text-slate-600">
             <span className="font-semibold text-navy-950">{percentLabel ?? '0'}% job skill coverage</span>
             {ratingAvg != null ? <span> · {ratingAvg} rating</span> : null}

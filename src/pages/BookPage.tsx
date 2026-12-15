@@ -37,6 +37,7 @@ import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.t
 import { filterSlotsByPreferredRange } from '../services/bookableSlots.ts'
 import { useBookingDraft } from '../state/booking.tsx'
 import { useSession } from '../state/session.tsx'
+import { useToast } from '../state/toast.tsx'
 
 const steps = ['Choose Date & Time', 'Review & Confirm'] as const
 const STALE_SLOT_MESSAGE = 'This slot was just taken'
@@ -47,6 +48,7 @@ type BookingHeader = {
   photo: string
   currentRole: string
   company: string
+  publicCode: string | null
   timezone: string | null
   verified: boolean
   listPricePaise: number | null
@@ -60,6 +62,7 @@ function headerFromLive(interviewer: PublicInterviewer): BookingHeader {
     photo: interviewer.photo ?? '',
     currentRole: interviewer.currentRole ?? '',
     company: interviewer.company ?? '',
+    publicCode: interviewer.publicCode,
     timezone: interviewer.timezone,
     verified: interviewer.identityVerified && interviewer.employmentVerified,
     listPricePaise: interviewer.listPricePaise,
@@ -92,6 +95,7 @@ export function BookPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const { account, status, user } = useSession()
+  const { pushToast } = useToast()
   const location = useLocation()
   const { draft, updateDraft, resetDraft } = useBookingDraft()
   const [creating, setCreating] = useState(false)
@@ -371,6 +375,14 @@ export function BookPage() {
         displayTimezone: booking.displayTimezone,
         timezone: booking.displayTimezone,
       })
+      pushToast({
+        title: 'Booking submitted',
+        message: 'Request sent. You’ll get a popup when the interviewer accepts or rejects.',
+        tone: 'success',
+        href: '/candidate/interviews',
+        actionLabel: 'My interviews',
+        durationMs: 8000,
+      })
       navigate(`/candidate/booking/confirmation?bookingId=${booking.id}`)
     } catch (err) {
       if (err instanceof BookingError && err.code === 'unauthenticated') {
@@ -464,18 +476,9 @@ export function BookPage() {
                 <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-navy-950">
                   {formatTimezoneLabel(displayTimeZone)}
                 </p>
-                <p className="mt-2 text-xs text-slate-500">
-                  Detected automatically. Open times are shown in this timezone
-                  {header.timezone ? `, converted from the interviewer's ${formatTimezoneLabel(header.timezone)}` : ''}.
-                </p>
               </div>
               <p className="mt-4 text-sm text-slate-600">Duration: {durationMin} min</p>
               <p className="text-sm text-slate-600">Price: {priceLabel}</p>
-              {!service ? (
-                <p className="mt-2 text-xs text-slate-500">
-                  Showing open times from this interviewer&apos;s calendar (no session package published yet).
-                </p>
-              ) : null}
 
               {canLoadSlots && availabilityLoading ? (
                 <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
@@ -684,11 +687,12 @@ export function BookPage() {
             <div>
               <p className="font-semibold text-navy-950">{header.name}</p>
               {header.verified ? <VerifiedBadge /> : null}
-              {header.currentRole || header.company ? (
-                <p className="text-sm text-slate-600">
-                  {header.currentRole}
-                  {header.currentRole && header.company ? ' @ ' : ''}
-                  {header.company}
+              {header.currentRole ? <p className="text-sm text-slate-600">{header.currentRole}</p> : null}
+              {header.publicCode ? (
+                <p className="mt-1">
+                  <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-slate-600">
+                    {header.publicCode}
+                  </span>
                 </p>
               ) : null}
             </div>

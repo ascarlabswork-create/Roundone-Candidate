@@ -92,11 +92,11 @@ export function MatchesPage() {
       {ready && visible && visible.length === 0 ? (
         <div className="mt-5">
           <EmptyState
-            title="No skill matches found yet"
-            body="We couldn't find interviewers who share your current skills."
+            title="No bookable skill matches yet"
+            body="We couldn't find interviewers who share your skills and have open booking times right now."
             action={
-              <Link to="/candidate/interviewers">
-                <Button>Browse Interviewers</Button>
+              <Link to="/candidate/find">
+                <Button>Edit skills</Button>
               </Link>
             }
           />

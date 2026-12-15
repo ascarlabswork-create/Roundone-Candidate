@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { RequireCandidateAuth } from '../components/auth/RequireCandidateAuth.tsx'
 import { BookingCallListener } from '../components/interview/BookingCallListener.tsx'
 import { CandidateLayout } from '../components/layout/CandidateLayout.tsx'
+import { ScrollToTop } from '../components/routing/ScrollToTop.tsx'
 import { AuthCallbackPage } from '../pages/AuthCallbackPage.tsx'
 import { AuthPage } from '../pages/AuthPage.tsx'
 import { UpdatePasswordPage } from '../pages/UpdatePasswordPage.tsx'
@@ -23,6 +24,8 @@ import { AiPracticePage } from '../pages/AiPracticePage.tsx'
 import { PracticeProgressPage } from '../pages/PracticeProgressPage.tsx'
 import { PracticeSessionDetailPage } from '../pages/PracticeSessionDetailPage.tsx'
 import { PreparationPage } from '../pages/PreparationPage.tsx'
+import { AtsCheckPage } from '../pages/AtsCheckPage.tsx'
+import { AtsResumeStudioPage } from '../pages/AtsResumeStudioPage.tsx'
 import { ResumeSkillsPage } from '../pages/ResumeSkillsPage.tsx'
 import { ProgressPage } from '../pages/ProgressPage.tsx'
 import { SearchPage } from '../pages/SearchPage.tsx'
@@ -35,13 +38,15 @@ import {
   RefundPolicyPage,
   TermsPage,
 } from '../pages/LegalPages.tsx'
-import { HowItWorksPage, NotFoundPage, ResourcesPage } from '../pages/SupportingPages.tsx'
+import { ResourcesPage } from '../pages/ResourcesPage.tsx'
+import { HowItWorksPage, NotFoundPage } from '../pages/SupportingPages.tsx'
 import { ProductFilmPage } from '../pages/ProductFilmPage.tsx'
 import { AuthModalProvider } from '../state/authModal.tsx'
 
 export function AppRouter() {
   return (
     <BrowserRouter>
+      <ScrollToTop />
       <AuthModalProvider>
         <BookingCallListener />
         <Routes>
@@ -77,6 +82,8 @@ export function AppRouter() {
             <Route path="/candidate/practice/history/:id" element={<PracticeSessionDetailPage />} />
             <Route path="/candidate/preparation" element={<PreparationPage />} />
             <Route path="/candidate/resume-skills" element={<ResumeSkillsPage />} />
+            <Route path="/candidate/ats-check" element={<AtsCheckPage />} />
+            <Route path="/candidate/ats-check/studio" element={<AtsResumeStudioPage />} />
             <Route path="/candidate/practice/:type" element={<PracticePage />} />
             <Route path="/candidate/interview-types" element={<Navigate to="/candidate/interviewers" replace />} />
             <Route path="/candidate/resources" element={<ResourcesPage />} />

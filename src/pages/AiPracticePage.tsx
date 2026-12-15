@@ -11,8 +11,11 @@ import {
   SelectInput,
   TextInput,
 } from '../components/ui/primitives.tsx'
+import { Sparkles, Target, UserRound } from 'lucide-react'
+import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import { INTERVIEW_TYPES, SKILLS, TARGET_ROLES } from '../data/catalogs.ts'
-import { dedupeSkills } from '../matching/skills.ts'
+import { useBodyScrollLock } from '../lib/bodyScrollLock.ts'
+import { dedupeSkills, uniqueCandidateSkillWording } from '../matching/skills.ts'
 import { isUuid } from '../lib/uuid.ts'
 import { requestNextPracticeQuestion, requestPracticeFeedback } from '../practice/aiAssist.ts'
 import {
@@ -31,12 +34,14 @@ import {
   recordAskedQuestion,
   recordAskedQuestions,
   uniqueThemes,
+  type PracticeAiFeedback,
   type PracticeAiQuestion,
   type PracticeDifficulty,
   type PracticeQuestionCount,
   type PracticeSetup,
   type PracticeTurn,
 } from '../practice/aiModel.ts'
+import { classifyPracticeTurnIntent } from '../practice/turnIntent.ts'
 import {
   buildStructuredContext,
   type CandidateContext,
@@ -101,6 +106,7 @@ export function AiPracticePage() {
   const [prefilled, setPrefilled] = useState(false)
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [confirmEndOpen, setConfirmEndOpen] = useState(false)
+  useBodyScrollLock(confirmEndOpen)
   const [resumePrompt, setResumePrompt] = useState(false)
   const [jobNotice, setJobNotice] = useState<string | null>(null)
 
@@ -137,17 +143,20 @@ export function AiPracticePage() {
     const jobTargetId = searchParams.get('job') ?? ''
     if (!again && !fresh) return
     const next = emptyPracticeSession()
-    if (again) {
-      const difficultyRaw = (searchParams.get('difficulty') ?? '').trim().toLowerCase()
+    const difficultyRaw = (searchParams.get('difficulty') ?? '').trim().toLowerCase()
+    const roleFromUrl = (searchParams.get('role') ?? '').trim().slice(0, 80)
+    const typeFromUrl = (searchParams.get('type') ?? '').trim().slice(0, 60)
+    const skillsFromUrl = (searchParams.get('skills') ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+    if (again || skillsFromUrl.length > 0 || roleFromUrl || typeFromUrl) {
       next.setup = {
         ...next.setup,
-        targetRole: (searchParams.get('role') ?? '').trim().slice(0, 80),
-        interviewType: (searchParams.get('type') ?? '').trim().slice(0, 60),
-        difficulty: isPracticeDifficulty(difficultyRaw) ? difficultyRaw : 'intermediate',
-        skills: (searchParams.get('skills') ?? '')
-          .split(',')
-          .map((item) => item.trim())
-          .filter(Boolean),
+        targetRole: roleFromUrl || next.setup.targetRole,
+        interviewType: typeFromUrl || next.setup.interviewType || 'Technical',
+        difficulty: isPracticeDifficulty(difficultyRaw) ? difficultyRaw : next.setup.difficulty,
+        skills: skillsFromUrl.length > 0 ? skillsFromUrl : next.setup.skills,
       }
     }
     if (isUuid(jobTargetId)) {
@@ -156,7 +165,7 @@ export function AiPracticePage() {
     setSession(next)
     setError(null)
     setPersistError(null)
-    setPrefilled(again)
+    setPrefilled(again || skillsFromUrl.length > 0 || Boolean(roleFromUrl))
     setResumePrompt(false)
     setSearchParams({}, { replace: true })
   }, [searchParams, setSearchParams])
@@ -226,7 +235,7 @@ export function AiPracticePage() {
             setup: {
               ...current.setup,
               targetRole: current.setup.targetRole || account.candidate.target_role || '',
-              interviewType: current.setup.interviewType || preferences?.interview_type || '',
+              interviewType: current.setup.interviewType || preferences?.interview_type || 'Technical',
               skills: current.setup.skills.length > 0 ? current.setup.skills : nextSkills,
               difficulty:
                 current.setup.difficulty !== 'intermediate' || !account.candidate.candidate_level
@@ -292,13 +301,9 @@ export function AiPracticePage() {
     setSession((current) => ({ ...current, setup: { ...current.setup, ...patch } }))
   }
 
-  function addSkill(value: string) {
-    const parts = value
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean)
-    if (parts.length === 0) return
-    const next = dedupeSkills([...session.setup.skills, ...parts])
+  function addSkills(values: string[]) {
+    if (values.length === 0) return
+    const next = uniqueCandidateSkillWording([...session.setup.skills, ...values])
     if (next.length === session.setup.skills.length) return
     updateSetup({ skills: next })
     setSkillDraft('')
@@ -337,25 +342,39 @@ export function AiPracticePage() {
       return
     }
 
+    const persona = getInterviewerPersona(session.setup.interviewerId)
+    const candContext = getCandidateContext()
+    const recent = getRecentAskedQuestions()
+    const focusDim = pickRandomFocusDimension()
+    const seed = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
+
+    // Connect the live voice AND generate the first question at the same time so the
+    // interview starts as fast as possible instead of waiting on them one after another.
+    const client = createVoiceClient()
+    voiceClientRef.current = client
+    const connectPromise = client.start(session.setup, persona.voice, persona.name, micStream)
+
     let sessionId: string | null = null
     let handedOff = false
     try {
-      sessionId = await startPracticeSession(session.setup)
-      const candContext = getCandidateContext()
-      const persona = getInterviewerPersona(session.setup.interviewerId)
-      const recent = getRecentAskedQuestions()
-      const focusDim = pickRandomFocusDimension()
-      const seed = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
-
-      const first = await requestNextPracticeQuestion(session.setup, 1, [], {
-        candidate: candContext,
-        interviewerName: persona.name,
-        excludeQuestions: recent,
-        focusDimension: focusDim,
-        sessionSeed: seed,
-      })
+      const [startedSessionId, first] = await Promise.all([
+        startPracticeSession(session.setup).catch(() => null),
+        requestNextPracticeQuestion(session.setup, 1, [], {
+          candidate: candContext,
+          interviewerName: persona.name,
+          excludeQuestions: recent,
+          focusDimension: focusDim,
+          sessionSeed: seed,
+        }),
+      ])
+      sessionId = startedSessionId
 
       if (!first) {
+        await connectPromise.catch(() => false)
+        if (client === voiceClientRef.current) {
+          client.close()
+          voiceClientRef.current = null
+        }
         micStream.getTracks().forEach((track) => track.stop())
         if (sessionId) await failPracticeSession(sessionId)
         setError(UNAVAILABLE)
@@ -377,11 +396,20 @@ export function AiPracticePage() {
         startedAt,
       })
 
-      // Initialize voice connection with the microphone already granted on this click.
-      await setupVoiceClient(first, micStream)
+      const started = await connectPromise
       handedOff = true
+      if (started) {
+        setError(null)
+        await client.speakQuestion(first.question, persona.voice)
+      }
     } catch (caught: unknown) {
-      if (!handedOff) micStream.getTracks().forEach((track) => track.stop())
+      if (!handedOff) {
+        if (client === voiceClientRef.current) {
+          client.close()
+          voiceClientRef.current = null
+        }
+        micStream.getTracks().forEach((track) => track.stop())
+      }
       if (sessionId) await failPracticeSession(sessionId)
       setError(caught instanceof Error ? caught.message : UNAVAILABLE)
     } finally {
@@ -420,14 +448,8 @@ export function AiPracticePage() {
     await setupVoiceClient(question, stream)
   }
 
-  async function setupVoiceClient(initialQuestion: PracticeAiQuestion, existingStream?: MediaStream | null) {
-    if (voiceClientRef.current) {
-      voiceClientRef.current.close()
-    }
-
-    const persona = getInterviewerPersona(sessionRef.current.setup.interviewerId)
-
-    const client = new VoiceClient({
+  function createVoiceClient(): VoiceClient {
+    return new VoiceClient({
       onStateChange: (state) => {
         setVoiceState(state)
       },
@@ -441,11 +463,27 @@ export function AiPracticePage() {
         setError(errMsg)
       },
       onTurnComplete: (transcript) => {
-        if (transcript.trim().length >= 8 && !submittingRef.current) {
-          void handleTurnAnswer(transcript.trim())
+        const text = transcript.trim()
+        if (!text || submittingRef.current) return
+        const intent = classifyPracticeTurnIntent(text)
+        if (intent !== 'answer' || text.length >= 8) {
+          void handleTurnAnswer(text)
         }
       },
+      onNoSpeechTimeout: () => {
+        if (submittingRef.current) return
+        void skipCurrentQuestion('no_speech')
+      },
     })
+  }
+
+  async function setupVoiceClient(initialQuestion: PracticeAiQuestion, existingStream?: MediaStream | null) {
+    if (voiceClientRef.current) {
+      voiceClientRef.current.close()
+    }
+
+    const persona = getInterviewerPersona(sessionRef.current.setup.interviewerId)
+    const client = createVoiceClient()
 
     voiceClientRef.current = client
     const started = await client.start(sessionRef.current.setup, persona.voice, persona.name, existingStream)
@@ -455,30 +493,239 @@ export function AiPracticePage() {
     }
   }
 
+  function skipFeedback(
+    question: PracticeAiQuestion,
+    reason: 'dont_know' | 'no_speech',
+  ): PracticeAiFeedback {
+    if (reason === 'no_speech') {
+      return {
+        score: 0,
+        strengths: [],
+        improvements: [
+          'Even a short partial answer helps — interviewers prefer an attempt over silence.',
+        ],
+        missingPoints: question.expectedFocus.slice(0, 3),
+        summary: 'No answer was given, so this question scores 0.',
+        communicationObservations: ['Moved on after a long silence with no answer.'],
+      }
+    }
+    return {
+      score: 0,
+      strengths: [],
+      improvements: [
+        'Next time, outline how you would approach finding the answer or what you do know nearby.',
+      ],
+      missingPoints: question.expectedFocus.slice(0, 3),
+      summary: 'No technical answer was given, so this question scores 0.',
+      communicationObservations: ['Candidate chose to skip or said they did not know.'],
+    }
+  }
+
+  function buildPriorTurns(turns: PracticeTurn[]) {
+    return turns.map((t) => ({
+      question: t.question.question,
+      topic: t.question.topic,
+      answer: t.answer,
+      score: t.feedback?.score ?? null,
+      missingPoints: t.feedback?.missingPoints ?? [],
+    }))
+  }
+
+  // Generate the next question grounded in the candidate's actual answers, skills, and projects.
+  async function generateNextQuestion(turns: PracticeTurn[], nextIndex: number) {
+    const curSession = sessionRef.current
+    const candContext = getCandidateContext()
+    const structured = buildStructuredContext(candContext, curSession.setup, turns)
+    const persona = getInterviewerPersona(curSession.setup.interviewerId)
+    const recent = [
+      ...curSession.questions.map((q) => q.question),
+      ...getRecentAskedQuestions(),
+    ]
+    const focusDim = pickRandomFocusDimension(curSession.questions.map((q) => q.topic))
+    const seed = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
+
+    return requestNextPracticeQuestion(curSession.setup, nextIndex + 1, buildPriorTurns(turns), {
+      candidate: candContext,
+      structured,
+      interviewerName: persona.name,
+      excludeQuestions: recent,
+      focusDimension: focusDim,
+      sessionSeed: seed,
+    })
+  }
+
+  function completeInterview(turns: PracticeTurn[]) {
+    const curSession = sessionRef.current
+    if (voiceClientRef.current) {
+      voiceClientRef.current.close()
+      voiceClientRef.current = null
+    }
+    setSession({
+      ...curSession,
+      phase: 'complete',
+      turns,
+      currentAnswer: '',
+    })
+    submittingRef.current = false
+    setBusy(false)
+  }
+
+  async function commitNextQuestion(
+    turns: PracticeTurn[],
+    nextIndex: number,
+    nextQuestion: PracticeAiQuestion,
+    bridgeLine: string | null,
+  ) {
+    const curSession = sessionRef.current
+    const persona = getInterviewerPersona(curSession.setup.interviewerId)
+    recordAskedQuestion(nextQuestion.question)
+    const nextQuestions = [...curSession.questions, nextQuestion]
+    voiceClientRef.current?.resetTurnTranscript()
+
+    setSession({
+      ...curSession,
+      phase: 'question',
+      index: nextIndex,
+      questions: nextQuestions,
+      turns,
+      currentAnswer: '',
+    })
+
+    submittingRef.current = false
+    setBusy(false)
+
+    if (voiceClientRef.current) {
+      const spoken = bridgeLine ? `${bridgeLine} ${nextQuestion.question}` : nextQuestion.question
+      await voiceClientRef.current.speakQuestion(spoken, persona.voice)
+    }
+  }
+
+  // Used by skip / no-speech: the synthetic turn is already built, just move on.
+  async function advanceAfterTurn(turns: PracticeTurn[], bridgeLine: string | null) {
+    const curSession = sessionRef.current
+    const nextIndex = curSession.index + 1
+    if (nextIndex >= curSession.setup.questionCount) {
+      completeInterview(turns)
+      return
+    }
+
+    setVoiceState('thinking')
+    const nextQuestion = await generateNextQuestion(turns, nextIndex)
+    if (!nextQuestion) {
+      submittingRef.current = false
+      setBusy(false)
+      setError(UNAVAILABLE)
+      return
+    }
+    await commitNextQuestion(turns, nextIndex, nextQuestion, bridgeLine)
+  }
+
+  async function skipCurrentQuestion(reason: 'dont_know' | 'no_speech', spokenText?: string) {
+    const curSession = sessionRef.current
+    const question = curSession.questions[curSession.index]
+    if (!question || busy || submittingRef.current) return
+
+    voiceClientRef.current?.cancelSilenceTimer()
+    voiceClientRef.current?.cancelNoSpeechTimer()
+    submittingRef.current = true
+    setBusy(true)
+    setError(null)
+    setPersistError(null)
+    setVoiceState('thinking')
+
+    const answer =
+      spokenText?.trim() ||
+      (reason === 'no_speech' ? '(No answer — moved on after silence)' : "I don't know")
+    const feedback = skipFeedback(question, reason)
+    const turn: PracticeTurn = { question, answer, feedback }
+    const turns = [...curSession.turns.filter((item) => item.question.id !== question.id), turn]
+
+    if (curSession.savedSessionId) {
+      try {
+        await savePracticeTurn(curSession.savedSessionId, curSession.index, turn)
+      } catch (caught: unknown) {
+        setPersistError(caught instanceof Error ? caught.message : 'Unable to save this answer.')
+      }
+    }
+
+    const bridge =
+      reason === 'dont_know'
+        ? "That's alright. Let's move to the next question."
+        : "No worries — we'll move to the next question."
+
+    try {
+      await advanceAfterTurn(turns, bridge)
+    } catch (err: unknown) {
+      submittingRef.current = false
+      setBusy(false)
+      setVoiceState('listening')
+      setError(err instanceof Error ? err.message : UNAVAILABLE)
+    }
+  }
+
   async function handleTurnAnswer(answerText: string) {
     const curSession = sessionRef.current
     const question = curSession.questions[curSession.index]
-    if (!question || busy || submittingRef.current || answerText.length < 8) return
+    if (!question || busy || submittingRef.current) return
+    const intent = classifyPracticeTurnIntent(answerText)
+    if (intent === 'answer' && answerText.length < 8) return
 
     voiceClientRef.current?.cancelSilenceTimer()
+    voiceClientRef.current?.cancelNoSpeechTimer()
+
+    // Real conversation: "repeat the question" stays on the same turn.
+    if (intent === 'repeat') {
+      submittingRef.current = true
+      setBusy(true)
+      setError(null)
+      const persona = getInterviewerPersona(curSession.setup.interviewerId)
+      voiceClientRef.current?.resetTurnTranscript()
+      setSession((current) => ({ ...current, currentAnswer: '' }))
+      try {
+        if (voiceClientRef.current) {
+          await voiceClientRef.current.speakQuestion(
+            `Of course. Here's the question again. ${question.question}`,
+            persona.voice,
+          )
+        }
+      } finally {
+        submittingRef.current = false
+        setBusy(false)
+        setVoiceState('listening')
+      }
+      return
+    }
+
+    // "I don't know" / skip / pass — move on like a live interviewer.
+    if (intent === 'skip') {
+      await skipCurrentQuestion('dont_know', answerText)
+      return
+    }
+
     submittingRef.current = true
     setBusy(true)
     setError(null)
     setPersistError(null)
     setVoiceState('evaluating')
 
+    const turnsWithout = curSession.turns.filter((item) => item.question.id !== question.id)
+    const nextIndex = curSession.index + 1
+    const willComplete = nextIndex >= curSession.setup.questionCount
+
     try {
-      const feedback = await requestPracticeFeedback(question, answerText)
-      if (!feedback) {
-        submittingRef.current = false
-        setBusy(false)
-        setVoiceState('listening')
-        setError('Answer evaluation was interrupted. You can retry submitting.')
-        return
-      }
+      // Analyse the spoken answer AND prepare the follow-up at the same time, so the
+      // interviewer reacts quickly like a real back-and-forth conversation.
+      const provisionalTurns: PracticeTurn[] = [
+        ...turnsWithout,
+        { question, answer: answerText, feedback: null },
+      ]
+      const [feedback, nextQuestion] = await Promise.all([
+        requestPracticeFeedback(question, answerText).catch(() => null),
+        willComplete ? Promise.resolve(null) : generateNextQuestion(provisionalTurns, nextIndex),
+      ])
 
       const turn: PracticeTurn = { question, answer: answerText, feedback }
-      const turns = [...curSession.turns.filter((item) => item.question.id !== question.id), turn]
+      const turns = [...turnsWithout, turn]
 
       if (curSession.savedSessionId) {
         try {
@@ -488,87 +735,18 @@ export function AiPracticePage() {
         }
       }
 
-      const nextIndex = curSession.index + 1
-      if (nextIndex >= curSession.setup.questionCount) {
-        // Complete interview
-        if (voiceClientRef.current) {
-          voiceClientRef.current.close()
-          voiceClientRef.current = null
-        }
-        setSession({
-          ...curSession,
-          phase: 'complete',
-          turns,
-          currentAnswer: '',
-        })
-        submittingRef.current = false
-        setBusy(false)
+      if (willComplete) {
+        completeInterview(turns)
         return
       }
-
-      // Generate next adaptive context-aware question
-      setVoiceState('thinking')
-      const candContext = getCandidateContext()
-      const structured = buildStructuredContext(candContext, curSession.setup, turns)
-      const persona = getInterviewerPersona(curSession.setup.interviewerId)
-
-      const priorTurnsData = turns.map((t) => ({
-        question: t.question.question,
-        topic: t.question.topic,
-        answer: t.answer,
-        score: t.feedback?.score ?? null,
-        missingPoints: t.feedback?.missingPoints ?? [],
-      }))
-
-      const recent = [
-        ...curSession.questions.map((q) => q.question),
-        ...getRecentAskedQuestions(),
-      ]
-      const focusDim = pickRandomFocusDimension(curSession.questions.map((q) => q.topic))
-      const seed = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
-
-      const nextQuestion = await requestNextPracticeQuestion(
-        curSession.setup,
-        nextIndex + 1,
-        priorTurnsData,
-        {
-          candidate: candContext,
-          structured,
-          interviewerName: persona.name,
-          excludeQuestions: recent,
-          focusDimension: focusDim,
-          sessionSeed: seed,
-        },
-      )
-
       if (!nextQuestion) {
         submittingRef.current = false
         setBusy(false)
+        setVoiceState('listening')
         setError(UNAVAILABLE)
         return
       }
-
-      recordAskedQuestion(nextQuestion.question)
-
-      const nextQuestions = [...curSession.questions, nextQuestion]
-      voiceClientRef.current?.resetTurnTranscript()
-
-      setSession({
-        ...curSession,
-        phase: 'question',
-        index: nextIndex,
-        questions: nextQuestions,
-        turns,
-        currentAnswer: '',
-      })
-
-      submittingRef.current = false
-      setBusy(false)
-
-      // AI speaks next question
-      if (voiceClientRef.current) {
-        await voiceClientRef.current.speakQuestion(nextQuestion.question, persona.voice)
-      }
+      await commitNextQuestion(turns, nextIndex, nextQuestion, null)
     } catch (err: unknown) {
       submittingRef.current = false
       setBusy(false)
@@ -606,7 +784,7 @@ export function AiPracticePage() {
   const question = session.questions[session.index]
   const waitingForJob = Boolean(session.setup.jobTargetId && !session.setup.jobContext)
   const canStart =
-    Boolean(session.setup.targetRole.trim() && session.setup.interviewType.trim()) &&
+    Boolean(session.setup.targetRole.trim()) &&
     session.setup.skills.length > 0 &&
     !waitingForJob
   const totalQuestions = session.setup.questionCount
@@ -736,7 +914,7 @@ export function AiPracticePage() {
                 <div key={turn.question.id || idx} className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold uppercase text-coral-700">Question {idx + 1}</span>
-                    {turn.feedback?.score && (
+                    {turn.feedback?.score != null && (
                       <span className="text-xs font-semibold text-navy-900">
                         Score: {turn.feedback.score} / 10
                       </span>
@@ -790,8 +968,8 @@ export function AiPracticePage() {
           ← Back to setup
         </button>
         <PageHeader
-          title="You're about to start your AI Interview"
-          subtitle="Answer naturally as you would in a real interview."
+          title="You're about to start a one-to-one AI interview"
+          subtitle="One interviewer. Your role and skills. Answer out loud like a real call."
         />
         {session.setup.jobContext ? (
           <div className="mt-6">
@@ -851,11 +1029,12 @@ export function AiPracticePage() {
             <h3 className="text-sm font-semibold text-navy-950">Voice Interview Guidelines</h3>
             <ul className="mt-2 list-disc space-y-1.5 pl-5 text-xs text-slate-600">
               <li>
-                <strong>{interviewer.name}</strong> speaks each question. The question stays off the screen, like a real
-                conversation.
+                This is a one-to-one call with <strong>{interviewer.name}</strong>. They ask about{' '}
+                {session.setup.targetRole || 'your role'}
+                {session.setup.skills.length > 0 ? ` and ${session.setup.skills.slice(0, 3).join(', ')}` : ''}.
               </li>
-              <li>Answer out loud. If you pause to think and then continue, it is still the same answer.</li>
-              <li>There is no pause or stop control during the question. The interviewer waits, then moves on.</li>
+              <li>Questions are spoken, not shown as a quiz. Listen, then answer out loud when it is your turn.</li>
+              <li>A short pause to think is fine. When you finish, the interviewer continues to the next question.</li>
             </ul>
           </div>
 
@@ -891,6 +1070,8 @@ export function AiPracticePage() {
         <PracticeConversation
           interviewerName={interviewer.name}
           interviewerTitle={interviewer.title}
+          targetRole={session.setup.targetRole}
+          skills={session.setup.skills}
           questionNumber={session.index + 1}
           totalQuestions={totalQuestions}
           currentQuestion={question.question}
@@ -935,18 +1116,32 @@ export function AiPracticePage() {
 
   // Phase: Setup (Initial screen)
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+    <div className="practice-mock-setup relative isolate mx-auto max-w-3xl px-4 py-10 sm:px-6">
+      <div
+        className="pointer-events-none absolute inset-x-4 top-0 -z-10 h-44 rounded-3xl bg-gradient-to-r from-coral-100/80 via-violet-100/60 to-orange-100/50 blur-sm practice-mock-hero-glow"
+        aria-hidden
+      />
       <button
         type="button"
-        className="text-sm font-medium text-coral-700"
+        className="text-sm font-medium text-coral-700 practice-fade-up"
         onClick={() => navigate('/candidate/practice')}
       >
         ← All practice
       </button>
-      <PageHeader
-        title="AI Interview setup"
-        subtitle="Choose your role, type, topics, and difficulty. You will see an introduction before the interview starts."
-      />
+      <div className="practice-fade-up mt-6 rounded-2xl border border-coral-100/90 bg-white/90 px-5 py-4 shadow-sm backdrop-blur-sm">
+        <p className="text-xs font-semibold uppercase tracking-wide text-coral-800">Live mock</p>
+        <h1 className="mt-1 text-2xl font-semibold text-navy-950 sm:text-3xl">AI interview setup</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          Set the role and skills this one-to-one interview will cover. The AI interviewer asks about that role only.
+        </p>
+        <p className="mt-2 text-xs text-slate-500">
+          Want a study plan first?{' '}
+          <Link to="/candidate/preparation" className="font-medium text-emerald-800 underline decoration-emerald-200">
+            Open AI Prep
+          </Link>
+          .
+        </p>
+      </div>
       {waitingForJob ? <p className="mt-4 text-sm text-slate-600">Loading saved job...</p> : null}
       {jobNotice ? <p className="mt-4 text-sm text-slate-600">{jobNotice}</p> : null}
       {session.setup.jobContext ? (
@@ -957,7 +1152,7 @@ export function AiPracticePage() {
       <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-sm text-slate-700 sm:flex sm:items-center sm:justify-between sm:gap-4">
         <p>
           Want questions based on your resume?{' '}
-          <span className="text-slate-600">Upload it first so topics and projects stay grounded in your experience.</span>
+          <span className="text-slate-600">Upload it first so skills and projects stay grounded in your experience.</span>
         </p>
         <Link
           to="/candidate/resume-skills"
@@ -967,154 +1162,132 @@ export function AiPracticePage() {
         </Link>
       </div>
       <form
-        className="mt-5 space-y-5 rounded-xl border border-slate-200 bg-white p-5 sm:p-8"
+        className="practice-setup-stagger mt-5 space-y-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
         onSubmit={goToIntro}
       >
-        <div className="grid gap-5 sm:grid-cols-2">
-          <div>
-            <FieldLabel htmlFor="practice-role">Role</FieldLabel>
-            <TextInput
-              id="practice-role"
-              required
-              list="practice-role-options"
-              value={session.setup.targetRole}
-              onChange={(event) => updateSetup({ targetRole: event.target.value })}
-              placeholder="Select or type a role"
-            />
-            <datalist id="practice-role-options">
-              {TARGET_ROLES.map((role) => (
-                <option key={role} value={role} />
-              ))}
-            </datalist>
-          </div>
-          <div>
-            <FieldLabel htmlFor="practice-type">Interview type</FieldLabel>
-            <TextInput
-              id="practice-type"
-              required
-              list="practice-type-options"
-              value={session.setup.interviewType}
-              placeholder="Any / not sure yet, or type your own"
-              onChange={(event) => updateSetup({ interviewType: event.target.value })}
-            />
-            <datalist id="practice-type-options">
-              {INTERVIEW_TYPES.map((type) => (
-                <option key={type} value={type} />
-              ))}
-            </datalist>
-          </div>
-          <div>
-            <FieldLabel htmlFor="practice-difficulty">Difficulty</FieldLabel>
-            <SelectInput
-              id="practice-difficulty"
-              value={session.setup.difficulty}
-              onChange={(event) =>
-                updateSetup({ difficulty: event.target.value as PracticeDifficulty })
-              }
-            >
-              {PRACTICE_DIFFICULTIES.map((item) => (
-                <option key={item} value={item}>
-                  {difficultyLabel(item)}
-                </option>
-              ))}
-            </SelectInput>
-          </div>
-          <div>
-            <FieldLabel htmlFor="practice-count">Questions</FieldLabel>
-            <SelectInput
-              id="practice-count"
-              value={String(session.setup.questionCount)}
-              onChange={(event) =>
-                updateSetup({
-                  questionCount: Number(event.target.value) as PracticeQuestionCount,
-                })
-              }
-            >
-              {PRACTICE_QUESTION_COUNTS.map((count) => (
-                <option key={count} value={count}>
-                  {count} · ~{estimatedInterviewMinutes(count)} min
-                </option>
-              ))}
-            </SelectInput>
-          </div>
-        </div>
-
-        {/* AI Interviewer Persona & Voice Selection */}
-        <div>
-          <FieldLabel>AI Interviewer & Voice</FieldLabel>
-          <p className="mb-3 text-xs text-slate-500">
-            Select your AI interviewer. Each interviewer has a distinct speaking voice and interview style.
+        <fieldset className="practice-setup-card space-y-4 rounded-xl border border-slate-100 bg-gradient-to-br from-slate-50/80 to-white p-4 transition hover:border-coral-100 sm:p-5">
+          <legend className="flex items-center gap-2 px-1 text-sm font-semibold text-navy-950">
+            <Target className="h-4 w-4 text-coral-600" aria-hidden />
+            What this interview is for
+          </legend>
+          <p className="text-xs text-slate-500">
+            The AI interviews you for this role and asks about the skills you list — grounded in your answers, projects, and experience.
           </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {INTERVIEWER_PERSONAS.map((persona) => {
-              const selected = (session.setup.interviewerId || 'john') === persona.id
-              return (
-                <button
-                  key={persona.id}
-                  type="button"
-                  onClick={() => updateSetup({ interviewerId: persona.id })}
-                  className={`flex flex-col rounded-xl border p-3.5 text-left transition-all ${
-                    selected
-                      ? 'border-coral-600 bg-coral-50/70 ring-2 ring-coral-600/20'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-navy-950">{persona.name}</span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        selected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      Voice: {persona.voice}
-                    </span>
-                  </div>
-                  <span className="mt-0.5 text-xs font-medium text-coral-700">{persona.title}</span>
-                  <p className="mt-1 text-xs text-slate-600 leading-normal">{persona.style}</p>
-                </button>
-              )
-            })}
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <FieldLabel htmlFor="practice-role">Role they are hiring for</FieldLabel>
+              <TextInput
+                id="practice-role"
+                required
+                list="practice-role-options"
+                value={session.setup.targetRole}
+                onChange={(event) => updateSetup({ targetRole: event.target.value })}
+                placeholder="Software Engineer, ML Engineer, Backend Engineer…"
+                className="text-base"
+              />
+              <datalist id="practice-role-options">
+                {TARGET_ROLES.map((role) => (
+                  <option key={role} value={role} />
+                ))}
+              </datalist>
+            </div>
+            <div className="sm:col-span-2">
+              <FieldLabel htmlFor="practice-type">Interview type</FieldLabel>
+              <TextInput
+                id="practice-type"
+                list="practice-type-options"
+                value={session.setup.interviewType}
+                placeholder="Any / not sure yet, or type your own"
+                onChange={(event) => updateSetup({ interviewType: event.target.value })}
+              />
+              <datalist id="practice-type-options">
+                {INTERVIEW_TYPES.map((type) => (
+                  <option key={type} value={type} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <FieldLabel htmlFor="practice-difficulty">Difficulty</FieldLabel>
+              <SelectInput
+                id="practice-difficulty"
+                value={session.setup.difficulty}
+                onChange={(event) =>
+                  updateSetup({ difficulty: event.target.value as PracticeDifficulty })
+                }
+              >
+                {PRACTICE_DIFFICULTIES.map((item) => (
+                  <option key={item} value={item}>
+                    {difficultyLabel(item)}
+                  </option>
+                ))}
+              </SelectInput>
+            </div>
+            <div>
+              <FieldLabel htmlFor="practice-count">Questions</FieldLabel>
+              <SelectInput
+                id="practice-count"
+                value={String(session.setup.questionCount)}
+                onChange={(event) =>
+                  updateSetup({
+                    questionCount: Number(event.target.value) as PracticeQuestionCount,
+                  })
+                }
+              >
+                {PRACTICE_QUESTION_COUNTS.map((count) => (
+                  <option key={count} value={count}>
+                    {count} questions · about {estimatedInterviewMinutes(count)} min
+                  </option>
+                ))}
+              </SelectInput>
+            </div>
           </div>
-        </div>
+        </fieldset>
 
-        <div>
-          <div className="flex items-center justify-between gap-3">
-            <FieldLabel htmlFor="practice-skills">Skills they will ask about</FieldLabel>
+        <fieldset className="practice-setup-card space-y-3 rounded-xl border border-slate-100 bg-gradient-to-br from-slate-50/80 to-white p-4 transition hover:border-violet-100 sm:p-5">
+          <legend className="flex items-center gap-2 px-1 text-sm font-semibold text-navy-950">
+            <Sparkles className="h-4 w-4 text-violet-600" aria-hidden />
+            Skills they will ask about
+          </legend>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-500">
+              Add several at once — type with commas or pick from the list.
+            </p>
             {session.setup.skills.length > 0 ? (
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+              <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800">
                 {session.setup.skills.length} selected
               </span>
             ) : null}
           </div>
-          <p className="mb-2 text-sm text-slate-600">
-            Add several at once — type with commas or pick from the list.
-          </p>
-          <div className="flex gap-2">
-            <TextInput
-              id="practice-skills"
-              list="practice-skill-options"
-              placeholder="Python, SQL, System Design"
-              value={skillDraft}
-              onChange={(event) => setSkillDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  addSkill(skillDraft)
-                }
-              }}
-            />
-            <Button variant="outline" onClick={() => addSkill(skillDraft)} disabled={!skillDraft.trim()}>
-              + Add
-            </Button>
+          <SkillMultiInput
+            id="practice-skills"
+            value={skillDraft}
+            onChange={setSkillDraft}
+            selected={session.setup.skills}
+            onAdd={addSkills}
+            placeholder="Python, SQL, System Design"
+          />
+          <div>
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+              Popular — tap to add
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {SKILLS.filter((skill) => !session.setup.skills.includes(skill))
+                .slice(0, 10)
+                .map((skill) => (
+                  <button
+                    key={skill}
+                    type="button"
+                    onClick={() => addSkills([skill])}
+                    className="rounded-full border border-dashed border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-600 transition hover:-translate-y-0.5 hover:border-violet-400 hover:text-violet-700"
+                  >
+                    + {skill}
+                  </button>
+                ))}
+            </div>
           </div>
-          <datalist id="practice-skill-options">
-            {SKILLS.map((skill) => (
-              <option key={skill} value={skill} />
-            ))}
-          </datalist>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="practice-chip-stagger flex flex-wrap gap-2">
             {session.setup.skills.length === 0 ? (
-              <p className="text-sm text-slate-500">Add at least one skill.</p>
+              <p className="text-sm text-slate-500">Add at least one skill for the interviewer to ask about.</p>
             ) : (
               session.setup.skills.map((skill) => (
                 <Chip
@@ -1131,7 +1304,70 @@ export function AiPracticePage() {
               ))
             )}
           </div>
-        </div>
+        </fieldset>
+
+        <fieldset className="practice-setup-card space-y-3 rounded-xl border border-slate-100 bg-gradient-to-br from-slate-50/80 to-white p-4 transition hover:border-coral-100 sm:p-5">
+          <legend className="flex items-center gap-2 px-1 text-sm font-semibold text-navy-950">
+            <UserRound className="h-4 w-4 text-coral-600" aria-hidden />
+            Your interviewer
+          </legend>
+          <p className="mb-1 text-xs text-slate-500">
+            One interviewer joins this call. Pick the voice and style you want.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {INTERVIEWER_PERSONAS.map((persona) => {
+              const selected = (session.setup.interviewerId || 'john') === persona.id
+              return (
+                <button
+                  key={persona.id}
+                  type="button"
+                  onClick={() => updateSetup({ interviewerId: persona.id })}
+                  className={`flex flex-col rounded-xl border p-3.5 text-left transition-all ${
+                    selected
+                      ? 'border-coral-600 bg-coral-50/70 ring-2 ring-coral-600/20'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-navy-950">{persona.name}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        selected ? 'bg-navy-950 text-white' : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {persona.voice}
+                    </span>
+                  </div>
+                  <span className="mt-0.5 text-xs font-medium text-coral-700">{persona.title}</span>
+                  <p className="mt-1 text-xs leading-normal text-slate-600">{persona.style}</p>
+                </button>
+              )
+            })}
+          </div>
+        </fieldset>
+
+        {(session.setup.targetRole.trim() || session.setup.skills.length > 0) && (
+          <div className="rounded-xl border border-violet-100 bg-violet-50/60 px-4 py-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Interview brief</p>
+            <p className="mt-1 text-sm text-navy-950">
+              {getInterviewerPersona(session.setup.interviewerId).name} will run a one-to-one{' '}
+              {session.setup.interviewType || 'practice'} interview
+              {session.setup.targetRole.trim() ? (
+                <>
+                  {' '}
+                  for <span className="font-semibold">{session.setup.targetRole.trim()}</span>
+                </>
+              ) : null}
+              {session.setup.skills.length > 0 ? (
+                <>
+                  , focused on {session.setup.skills.join(', ')}.
+                </>
+              ) : (
+                '.'
+              )}
+            </p>
+          </div>
+        )}
 
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
 
@@ -1140,7 +1376,7 @@ export function AiPracticePage() {
             <Button variant="outline">Cancel</Button>
           </Link>
           <Button type="submit" disabled={!canStart}>
-            Start AI Interview
+            Continue to interview
           </Button>
         </div>
       </form>

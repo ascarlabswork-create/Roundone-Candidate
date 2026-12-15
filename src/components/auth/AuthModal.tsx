@@ -1,19 +1,35 @@
 import { useEffect, useId, useRef } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { X } from 'lucide-react'
 import { AuthForm } from './AuthForm.tsx'
+import { AccountDeletedDialog } from './AccountDeletedDialog.tsx'
+import { clearAccountDeleted, isAccountDeletedFlag } from '../../lib/accountDeletedBanner.ts'
+import { isPasswordSignInPending } from '../../lib/passwordSignIn.ts'
 import { useAuthModal } from '../../state/authModal.tsx'
 import { useSession } from '../../state/session.tsx'
 import { cn } from '../../lib/cn.ts'
+import { useBodyScrollLock } from '../../lib/bodyScrollLock.ts'
 
 export function AuthModal() {
   const { open, tab, nextPath, closeAuth, setTab } = useAuthModal()
   const { status, user } = useSession()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
+  const accountDeleted = isAccountDeletedFlag(null)
+  const showDialog = open && !accountDeleted && !(status === 'authenticated' && user)
+
+  useBodyScrollLock(showDialog)
 
   useEffect(() => {
-    if (!open) return
+    if (open && status === 'authenticated' && user) {
+      closeAuth()
+    }
+  }, [open, status, user, closeAuth])
+
+  useEffect(() => {
+    if (!showDialog) return
     const previous = document.activeElement as HTMLElement | null
     panelRef.current?.focus()
 
@@ -25,20 +41,35 @@ export function AuthModal() {
     }
 
     document.addEventListener('keydown', onKeyDown)
-    const prevOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
 
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = prevOverflow
       previous?.focus()
     }
-  }, [open, closeAuth])
+  }, [showDialog, closeAuth])
+
+  // AuthPage owns the deleted confirmation on login/register routes.
+  if (accountDeleted && !pathname.startsWith('/candidate/login') && !pathname.startsWith('/candidate/register')) {
+    return (
+      <AccountDeletedDialog
+        open
+        onContinue={() => {
+          clearAccountDeleted()
+          closeAuth()
+          navigate('/candidate/login', { replace: true })
+        }}
+      />
+    )
+  }
 
   if (!open) return null
 
   if (status === 'authenticated' && user) {
-    return <Navigate to={nextPath} replace />
+    if (isPasswordSignInPending()) return null
+    if (pathname !== nextPath) {
+      return <Navigate to={nextPath} replace />
+    }
+    return null
   }
 
   return (
@@ -95,7 +126,13 @@ export function AuthModal() {
         </div>
 
         <div className="overflow-y-auto px-5 py-5 sm:px-6 sm:py-6">
-          <AuthForm mode={tab} nextPath={nextPath} idPrefix="modal-auth" onSwitchMode={setTab} />
+          <AuthForm
+            mode={tab}
+            nextPath={nextPath}
+            idPrefix="modal-auth"
+            onSwitchMode={setTab}
+            showModeLinks={false}
+          />
         </div>
       </div>
     </div>

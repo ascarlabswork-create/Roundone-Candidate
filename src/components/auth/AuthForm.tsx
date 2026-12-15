@@ -1,18 +1,27 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../ui/Button.tsx'
 import { FieldLabel, PasswordInput, TextInput } from '../ui/primitives.tsx'
 import { candidateDisplayTimezone } from '../../lib/candidateTimezone.ts'
+import { cn } from '../../lib/cn.ts'
 import {
   authErrorMessage,
   parseAuthRateLimitSeconds,
   resendSignupConfirmation,
+  sendEmailSignInCode,
   sendPasswordReset,
   signInCandidate,
   signUpCandidate,
+  verifyEmailSignInCode,
 } from '../../services/auth.ts'
+import { clearPasswordSignIn, finishPasswordSignIn, markPasswordSignIn } from '../../lib/passwordSignIn.ts'
+import { maskEmailAddress } from '../../services/authCopy.ts'
 import { useSession } from '../../state/session.tsx'
+import { EmailOtpInputs } from './EmailOtpInputs.tsx'
 import { GoogleContinueButton } from './GoogleContinueButton.tsx'
+
+type LoginStep = 'email' | 'code' | 'forgot'
+type RegisterStep = 'details' | 'password'
 
 export function AuthForm({
   mode,
@@ -29,12 +38,20 @@ export function AuthForm({
   onSwitchMode?: (tab: 'login' | 'register') => void
   showModeLinks?: boolean
 }) {
-  const { status, error: sessionError, refreshAccount } = useSession()
+  const { status, error: sessionErrorRaw, refreshAccount } = useSession()
+  const sessionError =
+    sessionErrorRaw &&
+    !sessionErrorRaw.toLowerCase().includes('sub claim') &&
+    !sessionErrorRaw.toLowerCase().includes('does not exist')
+      ? sessionErrorRaw
+      : null
   const isRegister = mode === 'register'
-  const [fullName, setFullName] = useState('')
+  const [loginStep, setLoginStep] = useState<LoginStep>('email')
+  const [registerStep, setRegisterStep] = useState<RegisterStep>('details')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [otpCode, setOtpCode] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [emailBusy, setEmailBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -42,7 +59,15 @@ export function AuthForm({
   const [needsConfirmation, setNeedsConfirmation] = useState(false)
   const [resetWait, setResetWait] = useState(0)
 
+  useEffect(() => {
+    setRegisterStep('details')
+    setLoginStep('email')
+    setError(null)
+    setInfo(null)
+  }, [mode])
+
   const busy = submitting || emailBusy || status === 'loading'
+  const emailReady = email.trim().includes('@')
   const handleGoogleError = useCallback((message: string) => {
     setError(message || null)
   }, [])
@@ -57,35 +82,67 @@ export function AuthForm({
     }, 1000)
   }
 
-  async function submit(event: FormEvent) {
+  async function sendCode(targetEmail = email) {
+    setError(null)
+    setInfo(null)
+    if (!targetEmail.trim()) {
+      setError('Enter your email first.')
+      return false
+    }
+    setEmailBusy(true)
+    try {
+      await sendEmailSignInCode(targetEmail)
+      setOtpCode('')
+      setLoginStep('code')
+      setInfo('We sent a 6-digit code to your email. Check inbox and spam.')
+      startResetWait(60)
+      return true
+    } catch (caught) {
+      const raw = caught instanceof Error ? caught.message : ''
+      const wait = parseAuthRateLimitSeconds(raw)
+      if (wait) startResetWait(wait)
+      setError(authErrorMessage(caught))
+      return false
+    } finally {
+      setEmailBusy(false)
+    }
+  }
+
+  async function verifyCode(event: FormEvent) {
     event.preventDefault()
     setError(null)
     setInfo(null)
-    if (isRegister && password !== confirmPassword) {
-      setError('Passwords do not match.')
+    setSubmitting(true)
+    try {
+      await verifyEmailSignInCode(email, otpCode)
+      await refreshAccount()
+      onSuccess?.()
+    } catch (caught) {
+      setError(authErrorMessage(caught))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function submitPassword(event: FormEvent) {
+    event.preventDefault()
+    setError(null)
+    setInfo(null)
+    if (!email.trim().includes('@')) {
+      setError('Enter your email first.')
+      return
+    }
+    if (!password) {
+      setError('Enter your password.')
       return
     }
     setSubmitting(true)
+    markPasswordSignIn()
     try {
-      if (isRegister) {
-        const result = await signUpCandidate({
-          email,
-          password,
-          fullName,
-          timezone: candidateDisplayTimezone(),
-        })
-        if (result.needsEmailConfirmation) {
-          setNeedsConfirmation(true)
-          setInfo('We sent a confirmation link to your email. Check your inbox and spam folder, then sign in.')
-          return
-        }
-        await refreshAccount()
-      } else {
-        await signInCandidate({ email, password })
-        await refreshAccount()
-      }
-      onSuccess?.()
+      await signInCandidate({ email, password })
+      finishPasswordSignIn(nextPath)
     } catch (caught) {
+      clearPasswordSignIn()
       const message = authErrorMessage(caught)
       setError(message)
       if (message.includes('confirm your email')) setNeedsConfirmation(true)
@@ -94,11 +151,61 @@ export function AuthForm({
     }
   }
 
-  async function forgotPassword() {
+  function continueRegisterDetails(event: FormEvent) {
+    event.preventDefault()
     setError(null)
     setInfo(null)
     if (!email.trim()) {
-      setError('Enter your email above first, then choose “Forgot password?”.')
+      setError('Enter your email.')
+      return
+    }
+    setRegisterStep('password')
+  }
+
+  async function submitRegister(event: FormEvent) {
+    event.preventDefault()
+    setError(null)
+    setInfo(null)
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.')
+      return
+    }
+    setSubmitting(true)
+    try {
+      const result = await signUpCandidate({
+        email,
+        password,
+        timezone: candidateDisplayTimezone(),
+      })
+      if (result.needsEmailConfirmation) {
+        setNeedsConfirmation(true)
+        setInfo('We sent a confirmation link to your email. Check your inbox and spam folder, then sign in.')
+        return
+      }
+      markPasswordSignIn()
+      finishPasswordSignIn(nextPath)
+    } catch (caught) {
+      clearPasswordSignIn()
+      const message = authErrorMessage(caught)
+      setError(message)
+      if (message.includes('confirm your email')) setNeedsConfirmation(true)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function openForgotPassword() {
+    setError(null)
+    setInfo(null)
+    setLoginStep('forgot')
+  }
+
+  async function forgotPassword(event?: FormEvent) {
+    event?.preventDefault()
+    setError(null)
+    setInfo(null)
+    if (!email.trim()) {
+      setError('Enter your email to receive a reset link.')
       return
     }
     setEmailBusy(true)
@@ -138,72 +245,324 @@ export function AuthForm({
     }
   }
 
-  return (
-    <div>
-      <form className="space-y-4" onSubmit={submit}>
+  function modeLinks() {
+    if (!showModeLinks) return null
+    return (
+      <p className="mt-6 text-center text-sm text-slate-600">
         {isRegister ? (
+          <>
+            Already have an account?{' '}
+            {onSwitchMode ? (
+              <button type="button" className="font-medium text-coral-700 hover:underline" onClick={() => onSwitchMode('login')}>
+                Sign in
+              </button>
+            ) : (
+              <Link className="font-medium text-coral-700" to={`/candidate/login?next=${encodeURIComponent(nextPath)}`}>
+                Sign in
+              </Link>
+            )}
+          </>
+        ) : (
+          <>
+            Don&apos;t have an account?{' '}
+            {onSwitchMode ? (
+              <button type="button" className="font-medium text-coral-700 hover:underline" onClick={() => onSwitchMode('register')}>
+                Create account
+              </button>
+            ) : (
+              <Link className="font-medium text-coral-700" to={`/candidate/register?next=${encodeURIComponent(nextPath)}`}>
+                Create account
+              </Link>
+            )}
+          </>
+        )}
+      </p>
+    )
+  }
+
+  function googleBlock(placement: 'above' | 'below' = 'below') {
+    const divider = (
+      <div className={cn('flex items-center gap-3', placement === 'above' ? 'mb-4 mt-1' : 'my-4')} aria-hidden="true">
+        <span className="h-px flex-1 bg-slate-200" />
+        <span className="text-xs font-medium uppercase tracking-wide text-slate-400">or</span>
+        <span className="h-px flex-1 bg-slate-200" />
+      </div>
+    )
+    return (
+      <>
+        {placement === 'below' ? divider : null}
+        <GoogleContinueButton mode={mode} disabled={busy} onSuccess={onSuccess} onError={handleGoogleError} />
+        {placement === 'above' ? divider : null}
+      </>
+    )
+  }
+
+  if (isRegister) {
+    if (registerStep === 'password') {
+      return (
+        <div>
+          <form
+            method="post"
+            action={nextPath}
+            autoComplete="on"
+            className="space-y-4"
+            onSubmit={(event) => void submitRegister(event)}
+          >
+            <div>
+              <FieldLabel htmlFor={`${idPrefix}-email`}>Email</FieldLabel>
+              <TextInput
+                id={`${idPrefix}-email`}
+                name="username"
+                type="email"
+                required
+                readOnly
+                autoComplete="username"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </div>
+            <div>
+              <FieldLabel htmlFor={`${idPrefix}-password`}>Password</FieldLabel>
+              <PasswordInput
+                id={`${idPrefix}-password`}
+                name="new-password"
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </div>
+            <div>
+              <FieldLabel htmlFor={`${idPrefix}-confirmPassword`}>Confirm password</FieldLabel>
+              <PasswordInput
+                id={`${idPrefix}-confirmPassword`}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+              />
+            </div>
+            {error || sessionError ? <p className="text-sm text-red-700">{error || sessionError}</p> : null}
+            {info ? <p className="text-sm text-emerald-700">{info}</p> : null}
+            {needsConfirmation ? (
+              <button
+                type="button"
+                onClick={() => void resendConfirmation()}
+                disabled={busy || resetWait > 0}
+                className="text-sm font-medium text-coral-700 hover:underline disabled:text-slate-400"
+              >
+                {resetWait > 0 ? `Resend available in ${resetWait}s` : 'Resend confirmation email'}
+              </button>
+            ) : null}
+            <Button type="submit" fullWidth disabled={busy}>
+              {submitting ? 'Please wait…' : 'Create account'}
+            </Button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setError(null)
+                setInfo(null)
+                setRegisterStep('details')
+              }}
+              className="w-full text-sm font-medium text-slate-600 hover:text-navy-950 hover:underline disabled:text-slate-400"
+            >
+              Back
+            </button>
+          </form>
+          {modeLinks()}
+        </div>
+      )
+    }
+
+    return (
+      <div>
+        {googleBlock('above')}
+        <form className="space-y-3" onSubmit={continueRegisterDetails}>
           <div>
-            <FieldLabel htmlFor={`${idPrefix}-fullName`}>Full name</FieldLabel>
+            <FieldLabel htmlFor={`${idPrefix}-email`}>Email</FieldLabel>
             <TextInput
-              id={`${idPrefix}-fullName`}
+              id={`${idPrefix}-email`}
+              type="email"
               required
-              autoComplete="name"
-              value={fullName}
-              onChange={(event) => setFullName(event.target.value)}
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
             />
           </div>
-        ) : null}
+          {error || sessionError ? <p className="text-sm text-red-700">{error || sessionError}</p> : null}
+          {info ? <p className="text-sm text-emerald-700">{info}</p> : null}
+          <Button type="submit" fullWidth disabled={busy}>
+            Continue
+          </Button>
+        </form>
+        {modeLinks()}
+      </div>
+    )
+  }
+
+  if (loginStep === 'forgot') {
+    return (
+      <div>
+        <form className="space-y-4" onSubmit={(event) => void forgotPassword(event)}>
+          <div>
+            <h2 className="text-xl font-semibold tracking-tight text-navy-950 sm:text-2xl">Reset your password</h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Enter your email and we&apos;ll send a link to choose a new password.
+            </p>
+          </div>
+          <div>
+            <FieldLabel htmlFor={`${idPrefix}-forgot-email`}>Email</FieldLabel>
+            <TextInput
+              id={`${idPrefix}-forgot-email`}
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </div>
+          {error || sessionError ? <p className="text-sm text-red-700">{error || sessionError}</p> : null}
+          {info ? <p className="text-sm text-emerald-700">{info}</p> : null}
+          <Button type="submit" fullWidth disabled={busy || resetWait > 0}>
+            {emailBusy ? 'Sending…' : resetWait > 0 ? `Wait ${resetWait}s` : 'Send reset link'}
+          </Button>
+        </form>
+        <p className="mt-5 text-center">
+          <button
+            type="button"
+            className="text-sm font-semibold text-navy-950 hover:underline"
+            onClick={() => {
+              setLoginStep('email')
+              setError(null)
+              setInfo(null)
+            }}
+          >
+            Back to sign in
+          </button>
+        </p>
+        {modeLinks()}
+      </div>
+    )
+  }
+
+  if (loginStep === 'code') {
+    return (
+      <div>
+        <form className="space-y-4" onSubmit={(event) => void verifyCode(event)}>
+          <div>
+            <h2 className="text-xl font-semibold tracking-tight text-navy-950 sm:text-2xl">
+              Enter the code we sent to {maskEmailAddress(email)}
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">Use the 6-digit code from your email. It expires after a few minutes.</p>
+          </div>
+          <EmailOtpInputs
+            idPrefix={`${idPrefix}-otp`}
+            value={otpCode}
+            disabled={busy}
+            onChange={(next) => {
+              setOtpCode(next)
+              setError(null)
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void sendCode()}
+              disabled={busy || resetWait > 0}
+              className="rounded-full border border-slate-300 px-4 py-2 text-sm font-medium text-navy-950 hover:bg-slate-50 disabled:text-slate-400"
+            >
+              {resetWait > 0 ? `Resend in ${resetWait}s` : 'Resend code'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLoginStep('email')
+                setOtpCode('')
+                setError(null)
+                setInfo(null)
+              }}
+              className="text-sm font-medium text-coral-700 hover:underline"
+            >
+              Use a different email
+            </button>
+          </div>
+          {error || sessionError ? <p className="text-sm text-red-700">{error || sessionError}</p> : null}
+          {info ? <p className="text-sm text-emerald-700">{info}</p> : null}
+          <Button type="submit" fullWidth disabled={busy || otpCode.length !== 6}>
+            {submitting ? 'Checking…' : 'Next'}
+          </Button>
+        </form>
+        <p className="mt-5 text-center">
+          <button
+            type="button"
+            className="text-sm font-semibold text-navy-950 hover:underline"
+            onClick={() => {
+              setLoginStep('email')
+              setOtpCode('')
+              setError(null)
+              setInfo(null)
+            }}
+          >
+            Sign in with a password
+          </button>
+        </p>
+        {googleBlock()}
+        {modeLinks()}
+      </div>
+    )
+  }
+
+  return (
+    <div>
+      {googleBlock('above')}
+      <form
+        method="post"
+        action={nextPath}
+        autoComplete="on"
+        className="space-y-3"
+        onSubmit={(event) => void submitPassword(event)}
+      >
         <div>
           <FieldLabel htmlFor={`${idPrefix}-email`}>Email</FieldLabel>
           <TextInput
             id={`${idPrefix}-email`}
+            name="username"
             type="email"
             required
-            autoComplete="email"
+            autoComplete="username"
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value
+              setEmail(next)
+              if (!next.trim().includes('@')) setPassword('')
+            }}
           />
         </div>
-        <div>
-          <div className="flex items-center justify-between">
-            <FieldLabel htmlFor={`${idPrefix}-password`}>Password</FieldLabel>
-            {!isRegister ? (
+        {emailReady ? (
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel htmlFor={`${idPrefix}-password`}>Password</FieldLabel>
               <button
                 type="button"
-                onClick={() => void forgotPassword()}
-                disabled={busy || resetWait > 0}
-                className="text-xs font-medium text-coral-700 hover:underline disabled:text-slate-400"
+                className="text-xs font-medium text-coral-700 hover:underline"
+                onClick={openForgotPassword}
               >
-                {resetWait > 0 ? `Wait ${resetWait}s` : 'Forgot password?'}
+                Forgot password?
               </button>
-            ) : null}
-          </div>
-          <PasswordInput
-            id={`${idPrefix}-password`}
-            required
-            minLength={6}
-            autoComplete={isRegister ? 'new-password' : 'current-password'}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </div>
-        {isRegister ? (
-          <div>
-            <FieldLabel htmlFor={`${idPrefix}-confirmPassword`}>Confirm password</FieldLabel>
+            </div>
             <PasswordInput
-              id={`${idPrefix}-confirmPassword`}
+              id={`${idPrefix}-password`}
+              name="password"
               required
               minLength={6}
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
             />
           </div>
-        ) : null}
-        {!isRegister ? (
-          <p className="text-xs text-slate-500">
-            Accounts created with Google have no password. Use Continue with Google, or Forgot password to set one.
-          </p>
         ) : null}
         {error || sessionError ? <p className="text-sm text-red-700">{error || sessionError}</p> : null}
         {info ? <p className="text-sm text-emerald-700">{info}</p> : null}
@@ -217,58 +576,21 @@ export function AuthForm({
             {resetWait > 0 ? `Resend available in ${resetWait}s` : 'Resend confirmation email'}
           </button>
         ) : null}
-
-        <Button type="submit" fullWidth disabled={busy}>
-          {submitting ? 'Please wait…' : isRegister ? 'Create account' : 'Sign In'}
+        <Button type="submit" fullWidth disabled={busy || !emailReady}>
+          {submitting ? 'Please wait…' : 'Sign In'}
         </Button>
       </form>
-
-      <div className="my-5 flex items-center gap-3" aria-hidden="true">
-        <span className="h-px flex-1 bg-slate-200" />
-        <span className="text-xs font-medium uppercase tracking-wide text-slate-400">or</span>
-        <span className="h-px flex-1 bg-slate-200" />
-      </div>
-
-      <GoogleContinueButton mode={mode} disabled={busy} onSuccess={onSuccess} onError={handleGoogleError} />
-
-      {showModeLinks ? (
-        <p className="mt-6 text-center text-sm text-slate-600">
-          {isRegister ? (
-            <>
-              Already have an account?{' '}
-              {onSwitchMode ? (
-                <button type="button" className="font-medium text-coral-700 hover:underline" onClick={() => onSwitchMode('login')}>
-                  Sign in
-                </button>
-              ) : (
-                <Link className="font-medium text-coral-700" to={`/candidate/login?next=${encodeURIComponent(nextPath)}`}>
-                  Sign in
-                </Link>
-              )}
-            </>
-          ) : (
-            <>
-              Don&apos;t have an account?{' '}
-              {onSwitchMode ? (
-                <button
-                  type="button"
-                  className="font-medium text-coral-700 hover:underline"
-                  onClick={() => onSwitchMode('register')}
-                >
-                  Create account
-                </button>
-              ) : (
-                <Link
-                  className="font-medium text-coral-700"
-                  to={`/candidate/register?next=${encodeURIComponent(nextPath)}`}
-                >
-                  Create account
-                </Link>
-              )}
-            </>
-          )}
-        </p>
-      ) : null}
+      <p className="mt-3 text-center">
+        <button
+          type="button"
+          className="text-sm font-medium text-navy-950 hover:underline"
+          onClick={() => void sendCode()}
+          disabled={busy || resetWait > 0}
+        >
+          {resetWait > 0 ? `Send code in ${resetWait}s` : 'Sign in with a code'}
+        </button>
+      </p>
+      {modeLinks()}
     </div>
   )
 }

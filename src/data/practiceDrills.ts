@@ -1,11 +1,19 @@
 import { INTERVIEW_TYPES, type InterviewType } from './catalogs.ts'
+import type { CodingStarters, CodingTestCase } from '../practice/codingLanguages.ts'
 
 export type PracticeQuestion = {
   id: string
   title: string
   prompt: string
   kind: 'coding' | 'written'
+  /** Legacy single starter — prefer `starters.javascript` when present. */
   starterCode?: string
+  /** Multi-language starters for coding drills. */
+  starters?: CodingStarters
+  /** Entry function name used by Run / Test. */
+  functionName?: string
+  /** Hidden tests for coding drills. */
+  tests?: CodingTestCase[]
   expectedPoints: Array<{ label: string; keywords: string[] }>
   followUp: string
   modelOutline: string
@@ -29,11 +37,22 @@ export function practiceTypeFromSlug(slug: string | undefined): InterviewType | 
   return INTERVIEW_TYPES.find((type) => practiceTypeSlug(type) === normalized) ?? null
 }
 
+export function starterForLanguage(question: PracticeQuestion, language: string) {
+  const fromMap = question.starters?.[language as keyof NonNullable<PracticeQuestion['starters']>]
+  if (fromMap?.trim()) return fromMap
+  return question.starterCode ?? ''
+}
+
 export function isAttemptedAnswer(question: PracticeQuestion, text: string) {
   const trimmed = text.trim()
   if (!trimmed) return false
-  const starter = question.starterCode?.trim()
-  if (starter && trimmed === starter) return false
+  const starters = [
+    question.starterCode,
+    ...(question.starters ? Object.values(question.starters) : []),
+  ]
+    .map((item) => item?.trim())
+    .filter(Boolean)
+  if (starters.some((starter) => starter === trimmed)) return false
   return true
 }
 
@@ -49,12 +68,12 @@ export function coverageForAnswer(answer: string, points: PracticeQuestion['expe
   return { covered, missed }
 }
 
-export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = {
+const BASE_PRACTICE_DRILLS = {
   Coding: {
     type: 'Coding',
     durationMin: 15,
     summary: 'Warm up with DSA prompts. Write an approach, then code if you have time.',
-    checklist: ['Clarify input/output', 'State complexity', 'Talk through an example', 'Handle edge cases'],
+    checklist: ['Pick a language', 'Clarify input/output', 'Run tests', 'State complexity'],
     questions: [
       {
         id: 'coding-1',
@@ -62,9 +81,36 @@ export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = {
         kind: 'coding',
         prompt:
           'Given an array of integers and a target, return the indices of two numbers that add up to the target. Assume exactly one solution. Walk through time and space complexity.',
+        functionName: 'twoSum',
+        starters: {
+          javascript: `function twoSum(nums, target) {
+  // return [i, j]
+}`,
+          python: `def twoSum(nums, target):
+    # return [i, j]
+    pass`,
+          java: `class Solution {
+  public int[] twoSum(int[] nums, int target) {
+    // return new int[]{i, j};
+    return new int[]{};
+  }
+}`,
+          cpp: `#include <vector>
+using namespace std;
+
+vector<int> twoSum(vector<int>& nums, int target) {
+  // return {i, j};
+  return {};
+}`,
+        },
         starterCode: `function twoSum(nums, target) {
   // return [i, j]
 }`,
+        tests: [
+          { id: 'ts-1', label: 'Example [2,7,11,15], 9', args: [[2, 7, 11, 15], 9], expected: [0, 1] },
+          { id: 'ts-2', label: 'Example [3,2,4], 6', args: [[3, 2, 4], 6], expected: [1, 2] },
+          { id: 'ts-3', label: 'Example [3,3], 6', args: [[3, 3], 6], expected: [0, 1] },
+        ],
         expectedPoints: [
           { label: 'Hash map for complements', keywords: ['map', 'hash', 'object', 'dict', 'complement'] },
           { label: 'O(n) time', keywords: ['o(n)', 'linear', 'one pass', 'single pass'] },
@@ -79,9 +125,35 @@ export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = {
         kind: 'coding',
         prompt:
           'Given a string containing (), {}, and [], determine if it is valid. Brackets must close in the correct order.',
+        functionName: 'isValid',
+        starters: {
+          javascript: `function isValid(s) {
+  // return boolean
+}`,
+          python: `def isValid(s):
+    # return True/False
+    pass`,
+          java: `class Solution {
+  public boolean isValid(String s) {
+    return false;
+  }
+}`,
+          cpp: `#include <string>
+using namespace std;
+
+bool isValid(string s) {
+  return false;
+}`,
+        },
         starterCode: `function isValid(s) {
   // return boolean
 }`,
+        tests: [
+          { id: 'vp-1', label: '"()" is valid', args: ['()'], expected: true },
+          { id: 'vp-2', label: '"()[]{}" is valid', args: ['()[]{}'], expected: true },
+          { id: 'vp-3', label: '"(]" is invalid', args: ['(]'], expected: false },
+          { id: 'vp-4', label: '"([)]" is invalid', args: ['([)]'], expected: false },
+        ],
         expectedPoints: [
           { label: 'Stack', keywords: ['stack', 'push', 'pop'] },
           { label: 'Matching pairs', keywords: ['match', 'pair', 'map', 'close'] },
@@ -93,9 +165,63 @@ export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = {
       {
         id: 'coding-3',
         title: 'Merge Intervals',
-        kind: 'written',
+        kind: 'coding',
         prompt:
-          'You are given an array of meeting intervals [start, end]. Merge all overlapping intervals and return the result. Explain the algorithm before writing code.',
+          'You are given an array of meeting intervals [start, end]. Merge all overlapping intervals and return the result. Explain complexity after you code.',
+        functionName: 'merge',
+        starters: {
+          javascript: `function merge(intervals) {
+  // return merged [[start,end], ...]
+}`,
+          python: `def merge(intervals):
+    # return merged [[start,end], ...]
+    pass`,
+          java: `class Solution {
+  public int[][] merge(int[][] intervals) {
+    return intervals;
+  }
+}`,
+          cpp: `#include <vector>
+#include <algorithm>
+using namespace std;
+
+vector<vector<int>> merge(vector<vector<int>>& intervals) {
+  return intervals;
+}`,
+        },
+        starterCode: `function merge(intervals) {
+  // return merged [[start,end], ...]
+}`,
+        tests: [
+          {
+            id: 'mi-1',
+            label: 'Overlap merge',
+            args: [
+              [
+                [1, 3],
+                [2, 6],
+                [8, 10],
+                [15, 18],
+              ],
+            ],
+            expected: [
+              [1, 6],
+              [8, 10],
+              [15, 18],
+            ],
+          },
+          {
+            id: 'mi-2',
+            label: 'Touching intervals',
+            args: [
+              [
+                [1, 4],
+                [4, 5],
+              ],
+            ],
+            expected: [[1, 5]],
+          },
+        ],
         expectedPoints: [
           { label: 'Sort by start time', keywords: ['sort', 'start'] },
           { label: 'Merge when overlap', keywords: ['overlap', 'merge', 'max'] },
@@ -346,4 +472,93 @@ export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = {
       },
     ],
   },
+  'Technical Round': {
+    type: 'Technical Round',
+    durationMin: 15,
+    summary: 'Mixed technical screen: fundamentals, debugging, and how you reason under time pressure.',
+    checklist: ['Clarify the problem', 'State assumptions', 'Walk through an example', 'Call out trade-offs'],
+    questions: [
+      {
+        id: 'tech-1',
+        title: 'API failure modes',
+        kind: 'written',
+        prompt:
+          'Your checkout API occasionally returns 500s under load. How would you diagnose it in production, and what mitigations would you ship first?',
+        expectedPoints: [
+          { label: 'Observability', keywords: ['log', 'metric', 'trace', 'apm', 'monitor'] },
+          { label: 'Load / bottleneck', keywords: ['load', 'cpu', 'db', 'timeout', 'pool', 'latency'] },
+          { label: 'Mitigation', keywords: ['retry', 'circuit', 'cache', 'rate', 'scale', 'queue'] },
+        ],
+        followUp: 'How do you decide between fixing the root cause and shipping a quick mitigation?',
+        modelOutline:
+          'Pull error rate, latency, and dependency health; isolate hot paths; ship retries/limits or scale while fixing the root cause.',
+      },
+      {
+        id: 'tech-2',
+        title: 'Data structure choice',
+        kind: 'written',
+        prompt:
+          'You need an in-memory store for recent user sessions with fast lookup by session id and eviction of idle sessions after 30 minutes. Which structure would you use and why?',
+        expectedPoints: [
+          { label: 'Hash map for lookup', keywords: ['hash', 'map', 'dict', 'o(1)'] },
+          { label: 'TTL / eviction', keywords: ['ttl', 'expire', 'evict', 'lru', 'timer', 'heap'] },
+          { label: 'Complexity trade-off', keywords: ['time', 'space', 'complexity', 'trade'] },
+        ],
+        followUp: 'What changes if sessions must survive a process restart?',
+        modelOutline: 'Map for O(1) get/set plus an expiry structure (TTL wheel, heap, or LRU). Persist or use Redis if durability is required.',
+      },
+      {
+        id: 'tech-3',
+        title: 'Debug a flaky test',
+        kind: 'written',
+        prompt:
+          'A CI integration test fails ~10% of the time only on the pipeline. How do you find the root cause and make the suite trustworthy again?',
+        expectedPoints: [
+          { label: 'Repro and isolate', keywords: ['repro', 'isolate', 'local', 'flake', 'seed'] },
+          { label: 'Race / timing', keywords: ['race', 'async', 'timing', 'sleep', 'wait', 'order'] },
+          { label: 'Harden the test', keywords: ['assert', 'wait', 'mock', 'determin', 'quarantine'] },
+        ],
+        followUp: 'When is quarantining a flaky test acceptable?',
+        modelOutline: 'Capture logs and seeds, look for races and shared state, replace sleeps with conditions, then re-enable with a stable assert.',
+      },
+    ],
+  },
+} as const satisfies Record<string, PracticeDrill>
+
+type BasePracticeType = keyof typeof BASE_PRACTICE_DRILLS
+
+/** Map expanded interview types onto the closest existing timed drill. */
+const PRACTICE_DRILL_SOURCE: Record<InterviewType, BasePracticeType> = {
+  Coding: 'Coding',
+  'System Design': 'System Design',
+  Behavioral: 'Behavioral',
+  'Machine Learning': 'Machine Learning',
+  'LLM / GenAI': 'Machine Learning',
+  'Data Structures & Algorithms': 'Coding',
+  'Low-Level Design': 'System Design',
+  'High-Level Design': 'System Design',
+  'Debugging / Bug Fixing': 'Technical Round',
+  'Code Review': 'Technical Round',
+  Architecture: 'System Design',
+  'Database Design': 'System Design',
+  'API Design': 'System Design',
+  Frontend: 'Coding',
+  Backend: 'Technical Round',
+  'DevOps / Cloud': 'Technical Round',
+  Security: 'Technical Round',
+  'Testing / QA': 'Technical Round',
+  'Leadership / Managerial': 'Behavioral',
+  'HR Round': 'Behavioral',
+  'Case Study': 'Product',
+  'Take-home Review': 'Technical Round',
+  Product: 'Product',
+  'Data Science': 'Data Science',
+  'Technical Round': 'Technical Round',
 }
+
+export const PRACTICE_DRILLS: Record<InterviewType, PracticeDrill> = Object.fromEntries(
+  INTERVIEW_TYPES.map((type) => {
+    const base = BASE_PRACTICE_DRILLS[PRACTICE_DRILL_SOURCE[type]]
+    return [type, { ...base, type }]
+  }),
+) as unknown as Record<InterviewType, PracticeDrill>

@@ -4,6 +4,8 @@ import type { MatchingCatalogPerson } from '../../matching/catalog.ts'
 import type { SkillMatchDetail } from '../../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { Avatar } from '../ui/identity.tsx'
+import { interviewerIdentityLines } from './identityLines.ts'
+import { PublicCodeBadge } from './PublicCodeBadge.tsx'
 import { formatSkillPercentLabel, skillOverlapSummary } from './skillMatchFormat.ts'
 
 function SkillChip({
@@ -81,9 +83,10 @@ export function SkillMatchCard({
   booking: BookingReadiness
 }) {
   const percentLabel = formatSkillPercentLabel(skillMatch.percent)
-  const roleLine = [interviewer.currentRole, interviewer.company].filter(Boolean).join(' @ ')
+  const identityLines = interviewerIdentityLines(interviewer)
   const profileTo = `/candidate/interviewers/${interviewer.id}?from=matches`
   const bookingCopy = bookingStatusMessage(booking)
+  const canBook = booking === 'ready'
 
   return (
     <article className="flex flex-col rounded-2xl border border-black/[0.06] bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-4">
@@ -93,10 +96,14 @@ export function SkillMatchCard({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <h3 className="truncate text-base font-semibold text-navy-950 sm:text-lg">{interviewer.name}</h3>
-              {interviewer.headline ? (
-                <p className="mt-0.5 line-clamp-1 text-sm text-slate-600">{interviewer.headline}</p>
-              ) : null}
-              {roleLine ? <p className="mt-0.5 line-clamp-1 text-sm text-slate-600">{roleLine}</p> : null}
+              {identityLines.map((line, index) => (
+                <p key={`${index}-${line}`} className="mt-0.5 line-clamp-1 text-sm text-slate-600">
+                  {line}
+                </p>
+              ))}
+              <div className="mt-1.5">
+                <PublicCodeBadge code={interviewer.publicCode} />
+              </div>
             </div>
             {percentLabel ? (
               <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 sm:text-sm">
@@ -105,11 +112,13 @@ export function SkillMatchCard({
             ) : null}
           </div>
 
-          {/* Book stays above the fold — actions sit with the header, not under long skill lists */}
+          {/* Book stays above the fold — only when a slot is actually open */}
           <div className="mt-3 flex flex-wrap gap-2">
-            <Link to={`/candidate/interviewers/${interviewer.id}/book`}>
-              <Button size="sm">Book</Button>
-            </Link>
+            {canBook ? (
+              <Link to={`/candidate/interviewers/${interviewer.id}/book`}>
+                <Button size="sm">Book</Button>
+              </Link>
+            ) : null}
             <Link to={profileTo}>
               <Button variant="outline" size="sm">
                 View Profile

@@ -378,7 +378,7 @@ export function parsePracticeFeedback(value: unknown): PracticeAiFeedback | null
   const row = asRecord(value)
   if (!row) return null
   const score = typeof row.score === 'number' && Number.isFinite(row.score) ? Math.round(row.score) : null
-  if (score == null || score < 1 || score > 10) return null
+  if (score == null || score < 0 || score > 10) return null
   const summary = readTrimmed(row.summary, 280)
   if (summary.length < 12 || PRACTICE_BANNED_CLAIM.test(summary)) return null
   return {

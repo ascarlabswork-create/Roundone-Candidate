@@ -5,6 +5,7 @@ import { applyPublicServices, type MatchingCatalogPerson } from './catalog.ts'
 import type { MatchResult } from '../types.ts'
 import type { BookingReadiness } from './bookingReadiness.ts'
 import { describeBookingReadiness } from './liveAvailability.ts'
+import { getOwnInterviewerProfileId } from '../services/ownInterviewer.ts'
 import { dedupeSkills } from './skills.ts'
 import {
   matchInterviewersBySkills,
@@ -14,6 +15,9 @@ import {
 
 /** Top skill-compatible matches shown on Find → Matches. */
 export const MATCHING_RESULT_LIMIT = 5
+
+/** How many skill-ranked rows to availability-check before filling the result list. */
+const MATCHING_AVAILABILITY_SCAN_LIMIT = 30
 
 export type RecommendedMatch = {
   interviewer: MatchingCatalogPerson
@@ -35,9 +39,9 @@ async function skillsForRecommendation(sessionSkills: string[]): Promise<string[
 }
 
 /**
- * Skill-only recommendations via secure match_interviewers_by_skills RPC.
- * Returns as soon as skill matches + services are ready. Booking readiness is
- * filled in as `checking` — call `enrichRecommendedBooking` to finish it.
+ * Skill-ranked recommendations via match_interviewers_by_skills.
+ * Returns quickly with `booking: 'checking'`. Call `enrichRecommendedBooking`
+ * to keep only interviewers who currently have a bookable open slot.
  */
 export async function recommendMatchedInterviewers(
   prefs: MatchingPreferences,
@@ -54,15 +58,23 @@ export async function recommendMatchedInterviewers(
     throw new Error('Unable to load interviewers. Please try again.')
   }
 
-  const limited = rows.slice(0, MATCHING_RESULT_LIMIT)
+  // Dual-persona safety net: never recommend the signed-in user's own interviewer profile.
+  const ownInterviewerId = await getOwnInterviewerProfileId().catch(() => null)
+  if (ownInterviewerId) {
+    rows = rows.filter((row) => row.interviewerProfileId !== ownInterviewerId)
+  }
+
+  const scan = rows.slice(0, MATCHING_AVAILABILITY_SCAN_LIMIT)
+  if (scan.length === 0) return []
+
   let services: Awaited<ReturnType<typeof listPublicServicesFor>> = []
   try {
-    services = await listPublicServicesFor(limited.map((row) => row.interviewerProfileId))
+    services = await listPublicServicesFor(scan.map((row) => row.interviewerProfileId))
   } catch (error) {
     console.error('match service lookup failed', error)
   }
 
-  return limited.map((row) => {
+  return scan.map((row) => {
     const interviewer = applyPublicServices(
       skillMatchRowToCatalogPerson(row),
       services.filter((service) => service.interviewerProfileId === row.interviewerProfileId),
@@ -76,7 +88,10 @@ export async function recommendMatchedInterviewers(
   })
 }
 
-/** Fill booking readiness after skill matches are already on screen. */
+/**
+ * Fill booking readiness after skill matches are on screen, then keep only
+ * bookable interviewers so Find → Matches never offers an empty calendar.
+ */
 export async function enrichRecommendedBooking(
   recommended: RecommendedMatch[],
   prefs: MatchingPreferences,
@@ -95,8 +110,11 @@ export async function enrichRecommendedBooking(
     }),
   )
 
-  return recommended.map((item, index) => ({
-    ...item,
-    booking: booking[index] ?? 'no_availability',
-  }))
+  return recommended
+    .map((item, index) => ({
+      ...item,
+      booking: booking[index] ?? 'no_availability',
+    }))
+    .filter((item) => item.booking === 'ready')
+    .slice(0, MATCHING_RESULT_LIMIT)
 }
