@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ChevronDown, Clock3, Search } from 'lucide-react'
 import { Button } from '../components/ui/Button.tsx'
