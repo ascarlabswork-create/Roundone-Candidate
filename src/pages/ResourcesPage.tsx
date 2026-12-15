@@ -187,6 +187,9 @@ export function ResourcesPage() {
     setQuery(trimmed)
     setShowAll(true)
     setOpenId(null)
+    window.setTimeout(() => {
+      document.getElementById('resources-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 50)
   }
 
   function clearSearch() {
@@ -212,9 +215,11 @@ export function ResourcesPage() {
     }, 50)
   }
 
-  function onSearchSubmit(event: FormEvent) {
+  function onSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    runSearch(draft)
+    const formData = new FormData(event.currentTarget)
+    const value = String(formData.get('resource-search') ?? draft)
+    runSearch(value)
   }
 
   return (
@@ -229,7 +234,7 @@ export function ResourcesPage() {
         </header>
 
         <section className="mt-8 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-          <form onSubmit={onSearchSubmit}>
+          <form onSubmit={onSearchSubmit} action="#" method="get">
             <label htmlFor="resource-search" className="text-sm font-semibold text-[#0f1c3f]">
               Search interview resources
             </label>
@@ -239,25 +244,27 @@ export function ResourcesPage() {
             <div className="mt-4 flex items-stretch gap-2 rounded-xl border border-slate-200 bg-white p-1.5 focus-within:border-sky-300 focus-within:ring-2 focus-within:ring-sky-100">
               <div className="relative min-w-0 flex-1">
                 <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  className="pointer-events-none absolute left-3 top-1/2 z-0 h-4 w-4 -translate-y-1/2 text-slate-400"
                   aria-hidden
                 />
                 <TextInput
                   id="resource-search"
+                  name="resource-search"
+                  type="search"
                   value={draft}
+                  enterKeyHint="search"
+                  autoComplete="off"
                   placeholder="e.g. Python, behavioral, system design"
-                  className="h-11 border-0 bg-transparent pl-10 pr-2 shadow-none focus-visible:ring-0"
+                  className="relative z-0 h-11 border-0 bg-transparent pl-10 pr-2 shadow-none focus-visible:ring-0"
                   onChange={(event) => setDraft(event.target.value)}
                 />
               </div>
-              <Button
+              <button
                 type="submit"
-                size="md"
-                className="h-11 shrink-0 rounded-lg bg-[#2563eb] px-5 shadow-none hover:bg-[#1d4ed8]"
-                style={{ backgroundImage: 'none' }}
+                className="relative z-10 inline-flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#2563eb] px-5 text-sm font-semibold text-white transition hover:bg-[#1d4ed8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
               >
                 Search
-              </Button>
+              </button>
             </div>
           </form>
 
@@ -284,7 +291,7 @@ export function ResourcesPage() {
           </div>
         </section>
 
-        <section className="mt-8">
+        <section id="resources-results" className="mt-8 scroll-mt-6">
           <div className="flex flex-wrap items-end justify-between gap-2">
             <h2 className="text-xl font-semibold tracking-tight text-[#0f1c3f]">
               {searching ? `Results for “${query.trim()}”` : 'Browse resources'}

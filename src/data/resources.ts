@@ -292,12 +292,14 @@ export function filterResources(signal: {
 }) {
   const kind = signal.kind ?? 'All'
   const query = normalize(signal.query ?? '')
+  const tokens = query.split(/\s+/).filter(Boolean)
   return CANDIDATE_RESOURCES.filter((resource) => {
     if (kind !== 'All' && resource.kind !== kind) return false
-    if (!query) return true
+    if (tokens.length === 0) return true
     const hay = [resource.title, resource.summary, ...resource.skills, ...resource.roles, ...resource.interviewTypes]
       .join(' ')
       .toLowerCase()
-    return hay.includes(query)
+    // Match the full phrase, or every token (so "machine learning" still hits "Machine Learning").
+    return hay.includes(query) || tokens.every((token) => hay.includes(token))
   })
 }
