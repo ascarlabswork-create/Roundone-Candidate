@@ -192,13 +192,29 @@ export function ResourcesPage() {
     )
   }, [kind, query, scoreById])
 
-  const matchesIgnoringKind = useMemo(() => filterResources({ kind: 'All', query }), [query])
+  const kindCounts = useMemo(() => {
+    return Object.fromEntries(
+      KIND_FILTERS.map((item) => [item.value, filterResources({ kind: item.value, query }).length]),
+    ) as Record<ResourceKind | 'All', number>
+  }, [query])
+
+  // Only keep type chips that still have results — never show a bare 0/empty option.
+  const visibleKindFilters = useMemo(() => {
+    return KIND_FILTERS.filter((item) => item.value === 'All' || kindCounts[item.value] > 0)
+  }, [kindCounts])
 
   const searching = query.trim().length > 0
   const previewMode = !searching && kind === 'All' && !showAll
   const visible = previewMode ? filtered.slice(0, BROWSE_PREVIEW) : filtered
   const totalCount = CANDIDATE_RESOURCES.length
-  const blockedByTypeFilter = filtered.length === 0 && kind !== 'All' && matchesIgnoringKind.length > 0
+
+  // If the active type has no matches (e.g. after a new search), fall back to All.
+  useEffect(() => {
+    if (kind === 'All') return
+    if (kindCounts[kind] > 0) return
+    setKind('All')
+    setOpenId(null)
+  }, [kind, kindCounts])
 
   function scrollToResults() {
     window.setTimeout(() => {
@@ -219,13 +235,6 @@ export function ResourcesPage() {
   function clearSearch() {
     setDraft('')
     setQuery('')
-    setOpenId(null)
-    scrollToResults()
-  }
-
-  function resetTypeFilter() {
-    setKind('All')
-    setShowAll(true)
     setOpenId(null)
     scrollToResults()
   }
@@ -359,46 +368,36 @@ export function ResourcesPage() {
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Resource type">
-            {KIND_FILTERS.map((item) => {
-              const active = kind === item.value
-              const count = filterResources({ kind: item.value, query }).length
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() => setTypeFilter(item.value)}
-                  className={cn(
-                    'cursor-pointer rounded-full px-3.5 py-2 text-sm font-semibold transition',
-                    active ? 'bg-[#2563eb] text-white shadow-sm' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50',
-                  )}
-                >
-                  {item.label}
-                  <span className={cn('ml-1.5 text-xs font-medium', active ? 'text-white/80' : 'text-slate-400')}>{count}</span>
-                </button>
-              )
-            })}
-          </div>
+          {visibleKindFilters.length > 1 ? (
+            <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Resource type">
+              {visibleKindFilters.map((item) => {
+                const active = kind === item.value
+                const count = kindCounts[item.value]
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => setTypeFilter(item.value)}
+                    className={cn(
+                      'cursor-pointer rounded-full px-3.5 py-2 text-sm font-semibold transition',
+                      active ? 'bg-[#2563eb] text-white shadow-sm' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50',
+                    )}
+                  >
+                    {item.label}
+                    <span className={cn('ml-1.5 text-xs font-medium', active ? 'text-white/80' : 'text-slate-500')}>{count}</span>
+                  </button>
+                )
+              })}
+            </div>
+          ) : null}
 
           {filtered.length === 0 ? (
-            <Card className="mt-5 border-dashed border-slate-200 bg-white p-5 text-sm text-slate-600">
-              <p className="font-medium text-navy-950">No resources matched that search.</p>
-              {blockedByTypeFilter ? (
-                <p className="mt-2">
-                  {matchesIgnoringKind.length} result{matchesIgnoringKind.length === 1 ? '' : 's'} exist under All types. The{' '}
-                  {KIND_FILTERS.find((item) => item.value === kind)?.label ?? kind} filter is hiding them.
-                </p>
-              ) : (
-                <p className="mt-2">Try a broader topic like coding, or clear the search and browse all resources.</p>
-              )}
+            <Card className="mt-5 border-slate-200 bg-white p-5 text-sm text-slate-600">
+              <p className="font-medium text-navy-950">No exact matches for that search.</p>
+              <p className="mt-2">Keep browsing with a suggested topic, or clear search to see the full library.</p>
               <div className="mt-4 flex flex-wrap gap-2">
-                {blockedByTypeFilter ? (
-                  <Button size="sm" onClick={resetTypeFilter} style={{ backgroundImage: 'none' }} className="bg-[#2563eb] hover:bg-[#1d4ed8]">
-                    Show {matchesIgnoringKind.length} in All
-                  </Button>
-                ) : null}
                 <Button size="sm" variant="outline" onClick={resetAllFilters}>
-                  Reset filters
+                  Browse all resources
                 </Button>
                 <button
                   type="button"
@@ -407,6 +406,16 @@ export function ResourcesPage() {
                 >
                   Try “coding”
                 </button>
+                {SEARCH_EXAMPLES.slice(0, 2).map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    className="cursor-pointer rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    onClick={() => runSearch(example)}
+                  >
+                    {example}
+                  </button>
+                ))}
               </div>
             </Card>
           ) : (
