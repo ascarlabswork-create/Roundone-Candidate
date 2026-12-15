@@ -47,9 +47,16 @@ const CODING_GUIDE_ID = 'coding-narration'
 function matchedSkillLabel(resource: CandidateResource, query: string) {
   const q = query.trim().toLowerCase()
   if (!q) return null
-  const skill = resource.skills.find((item) => item.toLowerCase().includes(q) || q.includes(item.toLowerCase()))
+  const tokens = q.split(/\s+/).filter(Boolean)
+  const skill = resource.skills.find((item) => {
+    const value = item.toLowerCase()
+    return value.includes(q) || q.includes(value) || tokens.every((token) => value.includes(token))
+  })
   if (skill) return skill
-  const type = resource.interviewTypes.find((item) => item.toLowerCase().includes(q) || q.includes(item.toLowerCase()))
+  const type = resource.interviewTypes.find((item) => {
+    const value = item.toLowerCase()
+    return value.includes(q) || q.includes(value) || tokens.every((token) => value.includes(token))
+  })
   if (type) return type
   return null
 }
@@ -91,18 +98,18 @@ function ResourceCard({
         <p className="mt-2 flex-1 text-sm leading-6 text-slate-600">{resource.summary}</p>
 
         {matchLabel ? (
-          <p className="mt-3 text-sm font-medium text-sky-800">Matches skill: {matchLabel}</p>
+          <p className="mt-3 text-sm font-medium text-sky-800">Matches: {matchLabel}</p>
         ) : null}
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={onToggle}
-            className="inline-flex items-center gap-1 text-sm font-semibold text-sky-700 hover:text-sky-900"
+            className="inline-flex cursor-pointer items-center gap-1 text-sm font-semibold text-sky-700 hover:text-sky-900"
             aria-expanded={open}
           >
-            {OPEN_LABEL[resource.kind]}
-            <ArrowRight className="h-4 w-4" aria-hidden />
+            {open ? 'Hide details' : OPEN_LABEL[resource.kind]}
+            <ArrowRight className={cn('h-4 w-4 transition', open && 'rotate-90')} aria-hidden />
           </button>
           {resource.action ? (
             <Link to={resource.action.to} className="text-sm font-medium text-slate-600 hover:text-navy-950">
@@ -122,6 +129,15 @@ function ResourceCard({
                 <li key={step}>{step}</li>
               ))}
             </ol>
+            {resource.action ? (
+              <Link
+                to={resource.action.to}
+                className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-[#2563eb] hover:underline"
+              >
+                {resource.action.label}
+                <ArrowRight className="h-4 w-4" aria-hidden />
+              </Link>
+            ) : null}
           </div>
         ) : null}
       </Card>
@@ -176,37 +192,72 @@ export function ResourcesPage() {
     )
   }, [kind, query, scoreById])
 
+  const matchesIgnoringKind = useMemo(() => filterResources({ kind: 'All', query }), [query])
+
   const searching = query.trim().length > 0
   const previewMode = !searching && kind === 'All' && !showAll
   const visible = previewMode ? filtered.slice(0, BROWSE_PREVIEW) : filtered
   const totalCount = CANDIDATE_RESOURCES.length
+  const blockedByTypeFilter = filtered.length === 0 && kind !== 'All' && matchesIgnoringKind.length > 0
+
+  function scrollToResults() {
+    window.setTimeout(() => {
+      document.getElementById('resources-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 50)
+  }
 
   function runSearch(nextQuery: string) {
     const trimmed = nextQuery.trim()
     setDraft(trimmed)
     setQuery(trimmed)
+    setKind('All')
     setShowAll(true)
     setOpenId(null)
-    window.setTimeout(() => {
-      document.getElementById('resources-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }, 50)
+    scrollToResults()
   }
 
   function clearSearch() {
     setDraft('')
     setQuery('')
     setOpenId(null)
+    scrollToResults()
   }
 
-  function revealAllResources() {
-    clearSearch()
+  function resetTypeFilter() {
     setKind('All')
     setShowAll(true)
     setOpenId(null)
+    scrollToResults()
+  }
+
+  function resetAllFilters() {
+    setDraft('')
+    setQuery('')
+    setKind('All')
+    setShowAll(true)
+    setOpenId(null)
+    scrollToResults()
+  }
+
+  function setTypeFilter(next: ResourceKind | 'All') {
+    setKind(next)
+    setShowAll(true)
+    setOpenId(null)
+    scrollToResults()
+  }
+
+  function revealAllResources() {
+    setDraft('')
+    setQuery('')
+    setKind('All')
+    setShowAll(true)
+    setOpenId(null)
+    scrollToResults()
   }
 
   function openCodingGuide() {
-    clearSearch()
+    setDraft('')
+    setQuery('')
     setKind('All')
     setShowAll(true)
     setOpenId(CODING_GUIDE_ID)
@@ -278,7 +329,7 @@ export function ResourcesPage() {
                   type="button"
                   onClick={() => runSearch(example)}
                   className={cn(
-                    'rounded-full border px-3 py-1.5 text-sm font-medium transition',
+                    'cursor-pointer rounded-full border px-3 py-1.5 text-sm font-medium transition',
                     active
                       ? 'border-sky-600 bg-sky-50 text-sky-900'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50',
@@ -301,7 +352,7 @@ export function ResourcesPage() {
                 {filtered.length} resource{filtered.length === 1 ? '' : 's'}
               </span>
               {searching ? (
-                <button type="button" onClick={clearSearch} className="font-semibold text-[#2563eb] hover:underline">
+                <button type="button" onClick={clearSearch} className="cursor-pointer font-semibold text-[#2563eb] hover:underline">
                   Clear search
                 </button>
               ) : null}
@@ -311,20 +362,19 @@ export function ResourcesPage() {
           <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Resource type">
             {KIND_FILTERS.map((item) => {
               const active = kind === item.value
+              const count = filterResources({ kind: item.value, query }).length
               return (
                 <button
                   key={item.value}
                   type="button"
-                  onClick={() => {
-                    setKind(item.value)
-                    setOpenId(null)
-                  }}
+                  onClick={() => setTypeFilter(item.value)}
                   className={cn(
-                    'rounded-full px-3.5 py-2 text-sm font-semibold transition',
+                    'cursor-pointer rounded-full px-3.5 py-2 text-sm font-semibold transition',
                     active ? 'bg-[#2563eb] text-white shadow-sm' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50',
                   )}
                 >
                   {item.label}
+                  <span className={cn('ml-1.5 text-xs font-medium', active ? 'text-white/80' : 'text-slate-400')}>{count}</span>
                 </button>
               )
             })}
@@ -333,22 +383,28 @@ export function ResourcesPage() {
           {filtered.length === 0 ? (
             <Card className="mt-5 border-dashed border-slate-200 bg-white p-5 text-sm text-slate-600">
               <p className="font-medium text-navy-950">No resources matched that search.</p>
-              <p className="mt-2">
-                Try a broader topic like coding, or reset the type filter to All
-                {searching ? ', then Clear search' : ''}.
-              </p>
+              {blockedByTypeFilter ? (
+                <p className="mt-2">
+                  {matchesIgnoringKind.length} result{matchesIgnoringKind.length === 1 ? '' : 's'} exist under All types. The{' '}
+                  {KIND_FILTERS.find((item) => item.value === kind)?.label ?? kind} filter is hiding them.
+                </p>
+              ) : (
+                <p className="mt-2">Try a broader topic like coding, or clear the search and browse all resources.</p>
+              )}
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setKind('All')
-                    if (searching) clearSearch()
-                  }}
-                >
+                {blockedByTypeFilter ? (
+                  <Button size="sm" onClick={resetTypeFilter} style={{ backgroundImage: 'none' }} className="bg-[#2563eb] hover:bg-[#1d4ed8]">
+                    Show {matchesIgnoringKind.length} in All
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="outline" onClick={resetAllFilters}>
                   Reset filters
                 </Button>
-                <button type="button" className="text-sm font-semibold text-[#2563eb] hover:underline" onClick={() => runSearch('coding')}>
+                <button
+                  type="button"
+                  className="cursor-pointer text-sm font-semibold text-[#2563eb] hover:underline"
+                  onClick={() => runSearch('coding')}
+                >
                   Try “coding”
                 </button>
               </div>
@@ -385,8 +441,11 @@ export function ResourcesPage() {
                 <div className="mt-5 flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setShowAll(true)}
-                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#2563eb] hover:underline"
+                    onClick={() => {
+                      setShowAll(true)
+                      scrollToResults()
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 text-sm font-semibold text-[#2563eb] hover:underline"
                   >
                     See all {totalCount} resources
                     <ArrowRight className="h-4 w-4" aria-hidden />
@@ -399,7 +458,7 @@ export function ResourcesPage() {
                   <button
                     type="button"
                     onClick={revealAllResources}
-                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#2563eb] hover:underline"
+                    className="inline-flex cursor-pointer items-center gap-1 text-sm font-semibold text-[#2563eb] hover:underline"
                   >
                     See all {totalCount} resources
                     <ArrowRight className="h-4 w-4" aria-hidden />
@@ -417,7 +476,7 @@ export function ResourcesPage() {
             <button
               type="button"
               onClick={openCodingGuide}
-              className="flex items-center justify-between gap-2 rounded-xl border border-white bg-white px-4 py-3 text-left text-sm font-semibold text-navy-950 shadow-sm hover:border-sky-200"
+              className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white bg-white px-4 py-3 text-left text-sm font-semibold text-navy-950 shadow-sm hover:border-sky-200"
             >
               <span>1. Read the coding guide</span>
               <ArrowRight className="h-4 w-4 shrink-0 text-sky-700" aria-hidden />
