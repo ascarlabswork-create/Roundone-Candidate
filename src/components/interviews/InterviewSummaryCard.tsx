@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import { InterviewAppFeedback } from '../interview/InterviewAppFeedback.tsx'
 import { CandidateFeedbackAction } from './CandidateFeedbackAction.tsx'
 import { CandidateReviewAction } from './CandidateReviewAction.tsx'
 import { Button } from '../ui/Button.tsx'
@@ -59,8 +60,10 @@ export function InterviewSummaryCard({
               <Badge
                 tone={
                   interview.status === 'confirmed' || interview.status === 'in_progress'
-                    ? 'blue'
-                    :                   interview.status === 'completed' || finished
+                    ? finished
+                      ? 'green'
+                      : 'blue'
+                    : interview.status === 'completed' || finished
                     ? 'green'
                       : interview.status === 'rescheduled'
                         ? 'violet'
@@ -125,6 +128,14 @@ export function InterviewSummaryCard({
           />
         </div>
       </div>
+      {finished && interview.session ? (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <InterviewAppFeedback sessionId={interview.session.id} />
+        </div>
+      ) : null}
     </Card>
   )
 }

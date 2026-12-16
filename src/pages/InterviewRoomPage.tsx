@@ -134,7 +134,7 @@ export function InterviewRoomPage() {
     }
   }, [timing, sessionId, id])
 
-  if (interviewState.status === 'loading') {
+  if (interviewState.status === 'loading' && !interviewState.data && !freshInterview) {
     return (
       <div className="p-8">
         <Skeleton className="h-96" />
@@ -142,7 +142,7 @@ export function InterviewRoomPage() {
     )
   }
 
-  if (interviewState.status === 'error' || !interviewState.data) {
+  if ((interviewState.status === 'error' && !interviewState.data && !freshInterview) || (!interviewState.data && !freshInterview)) {
     const denied =
       interviewState.status === 'error' &&
       (interviewState.error.toLowerCase().includes('access') || interviewState.error.toLowerCase().includes('not found'))
@@ -166,6 +166,13 @@ export function InterviewRoomPage() {
   }
 
   const interview = freshInterview ?? interviewState.data
+  if (!interview) {
+    return (
+      <div className="mx-auto max-w-lg p-8">
+        <ErrorState title="Unable to load interview" body="You don’t have access to this interview." />
+      </div>
+    )
+  }
   const clockNow = clockAnchor
     ? new Date(clockAnchor.serverMs + (performance.now() - clockAnchor.perf))
     : new Date(now)
