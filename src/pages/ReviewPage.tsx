@@ -19,7 +19,7 @@ import {
   type RecommendLevel,
   type ReviewDimensionKey,
 } from '../services/candidateReviews.ts'
-import { getCandidateInterviewByBooking, type CandidateInterview } from '../services/interviewSessions.ts'
+import { candidateReviewStatus, getCandidateInterviewByBooking, type CandidateInterview } from '../services/interviewSessions.ts'
 import { useToast } from '../state/toast.tsx'
 
 type ReviewPageData = {
@@ -43,7 +43,7 @@ async function loadReviewPage(bookingId: string): Promise<ReviewPageData> {
     throw mapReviewError(error, 'load')
   }
 
-  if (interview.status !== 'completed') {
+  if (candidateReviewStatus(interview) !== 'completed') {
     return { interview, review: null }
   }
 
@@ -146,7 +146,7 @@ export function ReviewPage() {
 
   const interview = state.status === 'success' ? state.data.interview : null
   const existing = saved ?? (state.status === 'success' ? state.data.review : null)
-  const completed = interview?.status === 'completed'
+  const completed = interview ? candidateReviewStatus(interview) === 'completed' : false
   const canSubmit = Boolean(completed && !existing)
 
   return (

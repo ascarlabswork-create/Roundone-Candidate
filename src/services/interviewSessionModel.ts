@@ -74,6 +74,50 @@ export const INTERVIEW_HISTORY_LIMIT = 50
 
 export type InterviewHistorySection = 'upcoming' | 'completed' | 'cancelled'
 
+export function candidateInterviewFinished(
+  interview: {
+    status: string
+    endsAtUtc?: string
+    session?: { endedAt: string | null } | null
+  },
+  now = new Date(),
+) {
+  if (interview.status === 'completed') return true
+  if (interview.status !== 'confirmed' && interview.status !== 'in_progress') return false
+  if (interview.session?.endedAt) return true
+  if (!interview.endsAtUtc) return false
+  const endsAt = Date.parse(interview.endsAtUtc)
+  return !Number.isNaN(endsAt) && now.getTime() >= endsAt
+}
+
+export function candidateReviewStatus(
+  interview: {
+    status: string
+    endsAtUtc?: string
+    session?: { endedAt: string | null } | null
+  },
+  now = new Date(),
+) {
+  return candidateInterviewFinished(interview, now) ? 'completed' : interview.status
+}
+
+export function interviewServerJoinState(
+  status: string,
+  timing: { phase: string; canJoin: boolean },
+): InterviewJoinState {
+  if (status === 'cancelled' || status === 'rescheduled') return 'cancelled'
+  if (status === 'no_show') return 'no_show'
+  if (status === 'completed' || timing.phase === 'ended') return 'completed'
+  if (timing.phase === 'closed') {
+    return status === 'confirmed' || status === 'in_progress' ? 'completed' : 'closed'
+  }
+  if (timing.phase === 'scheduled') return 'upcoming'
+  if (timing.phase === 'lobby') return 'lobby'
+  if (timing.canJoin && status === 'in_progress') return 'in_progress'
+  if (timing.canJoin) return 'joinable'
+  return 'closed'
+}
+
 export function interviewHistorySection(status: string): InterviewHistorySection | null {
   if (status === 'confirmed' || status === 'in_progress' || status === 'requested') return 'upcoming'
   if (status === 'completed') return 'completed'
@@ -113,12 +157,23 @@ export function sortRecentInterviews<T extends { startsAtUtc: string }>(items: T
   return [...items].sort((left, right) => right.startsAtUtc.localeCompare(left.startsAtUtc))
 }
 
-export function groupInterviewHistory<T extends { status: string; startsAtUtc: string }>(items: T[]) {
+export function groupInterviewHistory<
+  T extends {
+    status: string
+    startsAtUtc: string
+    endsAtUtc?: string
+    session?: { endedAt: string | null } | null
+  },
+>(items: T[], now = new Date()) {
   const upcoming: T[] = []
   const completed: T[] = []
   const cancelled: T[] = []
   for (const item of items) {
-    const section = interviewHistorySection(item.status)
+    const section =
+      candidateInterviewFinished(item, now) &&
+      (item.status === 'confirmed' || item.status === 'in_progress' || item.status === 'completed')
+        ? 'completed'
+        : interviewHistorySection(item.status)
     if (section === 'upcoming') upcoming.push(item)
     else if (section === 'completed') completed.push(item)
     else if (section === 'cancelled') cancelled.push(item)
