@@ -1,4 +1,4 @@
-import { Bookmark, MessageSquare } from 'lucide-react'
+import { Bookmark } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { SkillMatchPanel } from '../components/interviewer/SkillMatchCard.tsx'
@@ -114,13 +114,6 @@ export function ProfilePage() {
                   Book Interview
                 </Button>
               </Link>
-              <Button
-                variant="outline"
-                onClick={() => pushToast('Messaging will be available after the interviewer accepts. Prototype only.')}
-              >
-                <MessageSquare className="h-4 w-4" />
-                Message
-              </Button>
               <Button
                 variant={isSaved(interviewer.id) ? 'secondary' : 'ghost'}
                 onClick={() => {
