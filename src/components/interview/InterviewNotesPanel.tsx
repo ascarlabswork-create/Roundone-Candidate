@@ -45,7 +45,7 @@ export function InterviewNotesPanel({
         <div className="mt-3 flex items-center justify-between gap-3">
           <p className={`text-xs ${status === 'error' ? 'text-red-600' : 'text-slate-500'}`}>{label}</p>
           <Button type="button" size="sm" variant="outline" onClick={onSave} disabled={status === 'saving'}>
-            Save
+            {status === 'saving' ? 'Saving...' : status === 'saved' ? 'Saved' : 'Save'}
           </Button>
         </div>
       </div>

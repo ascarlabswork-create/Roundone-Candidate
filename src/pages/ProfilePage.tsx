@@ -12,7 +12,7 @@ import { useAsync, type AsyncState } from '../lib/useAsync.ts'
 import { loadMatchingInterviewer, scoreInterviewer } from '../matching/index.ts'
 import { getPublicCandidateReviews } from '../services/candidateReviews.ts'
 import { ApiError } from '../api/client.ts'
-import { candidateDisplayTimezone, formatTimezoneLabel } from '../lib/candidateTimezone.ts'
+import { candidateDisplayTimezone, formatTimezoneLabel, normalizeTimezoneId } from '../lib/candidateTimezone.ts'
 import { useBookingDraft } from '../state/booking.tsx'
 import { useSession } from '../state/session.tsx'
 import { useMatching } from '../state/matching.tsx'
@@ -266,15 +266,17 @@ function ExpertiseTab({ interviewer }: { interviewer: Interviewer }) {
 function AvailabilityTab({ interviewer }: { interviewer: Interviewer }) {
   const { account } = useSession()
   const yours = candidateDisplayTimezone(account?.profile.timezone)
-  const interviewerZone = interviewer.timezone || interviewer.availability.timezone
+  const interviewerZone = normalizeTimezoneId(interviewer.timezone || interviewer.availability.timezone)
+  const showConversionNote = Boolean(interviewerZone) && interviewerZone !== yours
 
   return (
     <div className="space-y-6">
-      <p className="text-sm text-slate-600">
-        This profile stays available in any timezone. Booking times are shown in your timezone,{' '}
-        {formatTimezoneLabel(yours)}
-        {interviewerZone ? `, converted from ${formatTimezoneLabel(interviewerZone)}` : ''}.
-      </p>
+      {showConversionNote ? (
+        <p className="text-sm text-slate-600">
+          Times are shown in your timezone, {formatTimezoneLabel(yours)}. This interviewer is in{' '}
+          {formatTimezoneLabel(interviewerZone)}.
+        </p>
+      ) : null}
       <Link to={`/candidate/interviewers/${interviewer.id}/book`}>
         <Button>Book this interviewer</Button>
       </Link>

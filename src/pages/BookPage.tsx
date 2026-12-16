@@ -377,7 +377,7 @@ export function BookPage() {
       })
       pushToast({
         title: 'Booking submitted',
-        message: 'Request sent. You’ll get a popup when the interviewer accepts or rejects.',
+        message: 'Your request was sent to the interviewer.',
         tone: 'success',
         href: '/candidate/interviews',
         actionLabel: 'My interviews',

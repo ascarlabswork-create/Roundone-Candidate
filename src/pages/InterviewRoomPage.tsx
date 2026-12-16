@@ -392,6 +392,8 @@ function InterviewWorkspace({
   const notesReady = useRef(false)
   const notesDirty = useRef(false)
   const notesValue = useRef('')
+  const lastSavedNotes = useRef<string | null>(null)
+  const notesSaving = useRef(false)
   const expanded = fullscreen || maximized
   const unread = userId ? unreadChatCount(messages, userId, seenIds) : 0
 
@@ -431,16 +433,11 @@ function InterviewWorkspace({
         if (!notesDirty.current) {
           setNotes(value)
           notesValue.current = value
+          lastSavedNotes.current = value
         }
         notesReady.current = true
         if (notesDirty.current && userIdRef.current) {
-          void saveInterviewNotes(sessionId, userIdRef.current, notesValue.current)
-            .then(() => {
-              if (!cancelled) setNotesStatus('saved')
-            })
-            .catch(() => {
-              if (!cancelled) setNotesStatus('error')
-            })
+          void persistNotes(notesValue.current, { force: true })
         }
       })
       .catch(() => {
@@ -501,6 +498,7 @@ function InterviewWorkspace({
     notesDirty.current = true
     notesValue.current = value
     setNotes(value)
+    setNotesStatus(value === lastSavedNotes.current ? 'saved' : 'idle')
     if (!notesReady.current || !userIdRef.current || !sessionId) return
     if (notesTimer.current != null) window.clearTimeout(notesTimer.current)
     notesTimer.current = window.setTimeout(() => {
@@ -508,15 +506,33 @@ function InterviewWorkspace({
     }, 800)
   }
 
-  async function persistNotes(value: string) {
+  async function persistNotes(value: string, options?: { force?: boolean }) {
     const owner = userIdRef.current
     if (!owner || !sessionId) return
+    if (notesTimer.current != null) {
+      window.clearTimeout(notesTimer.current)
+      notesTimer.current = null
+    }
+    if (!options?.force && lastSavedNotes.current === value) {
+      setNotesStatus('saved')
+      return
+    }
+    if (notesSaving.current) return
+    notesSaving.current = true
     setNotesStatus('saving')
     try {
       await saveInterviewNotes(sessionId, owner, value)
-      setNotesStatus('saved')
+      lastSavedNotes.current = value
+      if (notesValue.current === value) {
+        notesDirty.current = false
+        setNotesStatus('saved')
+      } else {
+        setNotesStatus('idle')
+      }
     } catch {
       setNotesStatus('error')
+    } finally {
+      notesSaving.current = false
     }
   }
 
