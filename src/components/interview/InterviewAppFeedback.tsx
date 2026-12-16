@@ -57,12 +57,12 @@ export function InterviewAppFeedback({ sessionId }: { sessionId: string }) {
 
   return (
     <section className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left">
-      <h2 className="text-base font-semibold text-navy-950">How was your RoundOne interview experience?</h2>
+      <h2 className="text-base font-semibold text-navy-950">How was your jobround.ai interview experience?</h2>
       {submitted ? (
         <p className="mt-2 text-sm text-slate-600">Thanks. Your feedback stays with your account.</p>
       ) : (
         <>
-          <p className="mt-1 text-sm text-slate-600">Optional. This is about the RoundOne app, not the other person.</p>
+          <p className="mt-1 text-sm text-slate-600">Optional. This is about the jobround.ai app, not the other person.</p>
           <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Overall experience">
             {[1, 2, 3, 4, 5].map((value) => (
               <button
