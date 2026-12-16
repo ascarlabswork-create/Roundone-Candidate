@@ -29,6 +29,7 @@ import {
 } from '../services/interviewSessions.ts'
 import { shouldMountInterviewCall, shouldStayInPreCallLobby } from '../interview/callModel.ts'
 import { chooseRecordingFile, writeRecordingFile } from '../interview/saveRecordingFile.ts'
+import { interviewNotesFileName, SaveCancelledError, saveTextToComputer } from '../interview/saveNotesFile.ts'
 import {
   canSaveInterviewRecording,
   mergeInterviewMessages,
@@ -264,7 +265,13 @@ function InterviewStatusScreen({
                 size="md"
               />
               {interview.session ? <InterviewRecordingSave sessionId={interview.session.id} /> : null}
-              {interview.session ? <InterviewNotesCard sessionId={interview.session.id} /> : null}
+              {interview.session ? (
+                <InterviewNotesCard
+                  sessionId={interview.session.id}
+                  interviewerName={interview.interviewerName}
+                  startsAtUtc={interview.startsAtUtc}
+                />
+              ) : null}
               {interview.session ? <InterviewAppFeedback sessionId={interview.session.id} /> : null}
             </>
           ) : null}
@@ -383,6 +390,8 @@ function InterviewWorkspace({
   const [sending, setSending] = useState(false)
   const [notes, setNotes] = useState('')
   const [notesStatus, setNotesStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [notesExporting, setNotesExporting] = useState(false)
+  const [notesExportError, setNotesExportError] = useState<string | null>(null)
   const [recording, setRecording] = useState<InterviewRecordingState>('idle')
   const [recordingPath, setRecordingPath] = useState<string | null>(null)
   const [recordingBusy, setRecordingBusy] = useState(false)
@@ -536,6 +545,20 @@ function InterviewWorkspace({
     }
   }
 
+  async function saveNotesToComputer() {
+    if (!notes.trim() || notesExporting) return
+    setNotesExporting(true)
+    setNotesExportError(null)
+    try {
+      await saveTextToComputer(notes, interviewNotesFileName(interview.interviewerName, interview.startsAtUtc))
+    } catch (caught) {
+      if (caught instanceof SaveCancelledError) return
+      setNotesExportError(caught instanceof Error ? caught.message : 'Could not save notes to this computer.')
+    } finally {
+      setNotesExporting(false)
+    }
+  }
+
   async function toggleFullscreen() {
     const node = rootRef.current
     if (!node) return
@@ -646,8 +669,11 @@ function InterviewWorkspace({
       <InterviewNotesPanel
         notes={notes}
         status={notesStatus}
+        exporting={notesExporting}
+        exportError={notesExportError}
         onChange={queueNotes}
         onSave={() => void persistNotes(notes)}
+        onSaveToComputer={() => void saveNotesToComputer()}
         onClose={() => choosePanel('notes')}
       />
     ) : null
