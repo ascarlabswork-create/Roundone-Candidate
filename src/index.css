@@ -952,6 +952,13 @@
 
 .job-match-review {
   animation: job-match-fade-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  overflow: visible;
+}
+
+.job-match-skill-input {
+  position: relative;
+  z-index: 40;
+  overflow: visible;
 }
 
 .job-match-skill-stagger > * {

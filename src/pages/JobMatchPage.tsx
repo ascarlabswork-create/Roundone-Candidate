@@ -276,9 +276,15 @@ export function JobMatchPage() {
   }, [])
 
   function addSkills(values: string[]) {
-    if (!review || values.length === 0) return
-    const next = dedupeSkills([...review.skills, ...values])
-    setReview({ ...review, skills: next, skillDraft: '' })
+    if (values.length === 0) return
+    setReview((current) => {
+      if (!current) return current
+      return {
+        ...current,
+        skills: dedupeSkills([...current.skills, ...values]),
+        skillDraft: '',
+      }
+    })
     setSkillsEdited(true)
     setMatches(null)
   }
@@ -535,11 +541,13 @@ export function JobMatchPage() {
                 ))}
               </div>
             )}
-            <Motion className="mt-4">
+            <Motion className="relative z-40 mt-4 overflow-visible">
               <SkillMultiInput
                 id="job-match-skills"
                 value={review.skillDraft}
-                onChange={(draft) => setReview({ ...review, skillDraft: draft })}
+                onChange={(draft) =>
+                  setReview((current) => (current ? { ...current, skillDraft: draft } : current))
+                }
                 selected={review.skills}
                 onAdd={addSkills}
                 placeholder="TypeScript, Machine Learning, System Design…"
