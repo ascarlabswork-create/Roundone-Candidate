@@ -58,4 +58,14 @@ expect(
   'filter keeps only JD interview skills',
 )
 
+const sapGrcJd = `Project Role : Custom Software Engineer Project Role Description : Develop custom software solutions to design, code, and enhance components across systems or applications. Use modern frameworks and agile practices to deliver scalable, high-performing solutions tailored to specific business needs. Must have skills : SAP Governance Risk and Compliance (SAP GRC) Good to have skills : NA Minimum 5 year(s) of experience is required Educational Qualification : 15 years arts full time education Summary: As a Custom Software Engineer, a typical day involves designing and developing tailored software solutions.`
+const sapGrcSkills = skillsFromJobDescription(sapGrcJd, 'Custom Software Engineer', [])
+expect(sapGrcSkills.includes('SAP GRC'), 'single-paragraph must-have list extracts SAP GRC')
+expect(!sapGrcSkills.some((skill) => /^(na|bcom|mba|custom software engineer)$/i.test(skill)), 'SAP GRC JD does not keep NA, degrees, or the role title')
+expect(
+  skillsFromJobDescription('Must have skills: Excel, SQL Good to have skills: NA Minimum 2 years', 'Analyst', []).join(',') ===
+    'Excel,SQL',
+  'inline must-have list keeps named skills and drops NA',
+)
+
 console.log('extractJobSkills.check passed')

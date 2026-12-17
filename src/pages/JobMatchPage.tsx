@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import { Chip, EmptyState, FieldLabel, Skeleton, TextArea, TextInput } from '../components/ui/primitives.tsx'
 import { skillsFromJobDescription } from '../jobMatch/extractJobSkills.ts'
+import { suggestSkillsFromJobLines } from '../jobMatch/suggestJobSkills.ts'
 import { SAVED_JOB_FIND_PARAM, shouldAutoFindSavedJobInterviewers } from '../jobMatch/savedJobFind.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { evaluateAtsReadiness, evaluateJdMatch, type AtsReadinessResult, type JdMatchResult } from '../resume/atsCheck.ts'
@@ -95,6 +96,7 @@ export function JobMatchPage() {
   const [resumeCheckKey, setResumeCheckKey] = useState(0)
   const resumeInputRef = useRef<HTMLInputElement | null>(null)
   const resumeResultsRef = useRef<HTMLDivElement | null>(null)
+  const jdSkillSuggestions = review ? suggestSkillsFromJobLines(review.description, review.jobTitle) : []
   const resumePasteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoFindKey = useRef<string | null>(null)
   const autoFindScrolled = useRef(false)
@@ -529,9 +531,26 @@ export function JobMatchPage() {
               </Button>
             </div>
             {review.skills.length === 0 ? (
-              <p className="mt-3 text-sm text-amber-900">
-                No skills detected yet. Edit the description, click <strong>Refresh from JD</strong>, or add skills below.
-              </p>
+              jdSkillSuggestions.length > 0 ? (
+                <div className="mt-3">
+                  <p className="text-sm text-amber-900">
+                    No required skills were named. These suggestions come from reading the job description line by line.
+                    Add the ones that fit this interview.
+                  </p>
+                  <div className="job-match-skill-stagger mt-3 flex flex-wrap gap-2">
+                    {jdSkillSuggestions.map((skill) => (
+                      <Chip key={skill} onClick={() => addSkills([skill])}>
+                        + {skill}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-amber-900">
+                  No skills detected yet. This description does not name interview skills. Edit it, click{' '}
+                  <strong>Refresh from JD</strong>, or add skills below.
+                </p>
+              )
             ) : (
               <div className="job-match-skill-stagger mt-3 flex flex-wrap gap-2">
                 {review.skills.map((skill) => (
@@ -550,7 +569,14 @@ export function JobMatchPage() {
                 }
                 selected={review.skills}
                 onAdd={addSkills}
-                placeholder="TypeScript, Machine Learning, System Design…"
+                options={review.skills.length === 0 ? jdSkillSuggestions : undefined}
+                placeholder={
+                  review.skills.length === 0
+                    ? jdSkillSuggestions.length > 0
+                      ? 'Type a suggested skill, or add your own'
+                      : 'Add a skill named in this job'
+                    : 'TypeScript, Machine Learning, System Design…'
+                }
                 addLabel="Add skill"
               />
             </Motion>

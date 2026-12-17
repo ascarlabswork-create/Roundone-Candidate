@@ -38,29 +38,45 @@ function skillsFromJobPhrases(text: string) {
   return found
 }
 
-function splitJobSkillList(value: string) {
-  return value
-    .split(/,|\/|\band\b|•|;|\|/i)
-    .map((item) => item.replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim())
-    .filter((item) => item.length >= 2 && item.length <= 40 && item.split(/\s+/).length <= 4)
+const EMPTY_SKILL_VALUE = /^(?:na|n\/a|none|nil|not applicable|-)$/i
+
+const SKILL_HEADING =
+  /\b((?:must[- ]have|required|good[- ]to[- ]have|nice[- ]to[- ]have|preferred)\s+skills?)\s*:?\s*/gi
+
+const SKILL_SECTION_STOP =
+  /\b(?:must[- ]have\s+skills?|required\s+skills?|good[- ]to[- ]have\s+skills?|nice[- ]to[- ]have\s+skills?|preferred\s+skills?|minimum\b|educational qualifications?|summary\s*:|roles?\s*(?:&|and)\s*responsibilities|responsibilities\s*:|qualifications?\s*:)/i
+
+function listedSkillName(value: string) {
+  const cleaned = value.replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().replace(/[.:]+$/g, '')
+  const parenthetical = cleaned.match(/^(.*?)\s*\(([^)]+)\)\s*$/)
+  if (!parenthetical) return cleaned
+  const inner = parenthetical[2].trim()
+  if (inner.length >= 2 && inner.length <= 40 && inner.split(/\s+/).length <= 4) return inner
+  return parenthetical[1].trim()
 }
 
-function extractMustHaveBlock(text: string) {
+function splitLabeledSkillList(value: string) {
+  return value
+    .split(/\n|,|;|\||•/)
+    .map((item) => listedSkillName(item))
+    .filter((item) => item.length >= 2 && item.length <= 48 && item.split(/\s+/).length <= 6)
+    .filter((item) => !EMPTY_SKILL_VALUE.test(item))
+}
+
+/** Read Must have / Required / Good to have skill lists, including single-paragraph JDs. */
+function extractLabeledSkillSections(text: string) {
   const normalized = text.replace(/\r\n/g, '\n')
-  const patterns = [
-    /must[- ]have\s+skills?:?\s*([\s\S]*?)(?=\n\s*(?:good[- ]to[- ]have|nice[- ]to[- ]have|responsibilities|qualifications|what you|about you|job\s*#|location|$))/i,
-    /required\s+skills?:?\s*([\s\S]*?)(?=\n\s*(?:good|preferred|nice|responsibilities|$))/i,
-  ]
+  const headings = [...normalized.matchAll(SKILL_HEADING)]
   const found: string[] = []
-  for (const pattern of patterns) {
-    const match = pattern.exec(normalized)
-    if (!match) continue
-    for (const line of match[1].split('\n')) {
-      const cleaned = line.replace(/^[\s•\-*◦\d.)]+/, '').trim()
-      if (!cleaned) continue
-      if (/^(must have|required|skills|qualifications|requirements)\b/i.test(cleaned) && cleaned.length < 24) continue
-      found.push(...splitJobSkillList(cleaned))
-    }
+  for (let index = 0; index < headings.length; index += 1) {
+    const heading = headings[index]
+    const start = (heading.index ?? 0) + heading[0].length
+    const nextHeading = headings[index + 1]?.index ?? normalized.length
+    const rest = normalized.slice(start, nextHeading)
+    const stop = rest.search(SKILL_SECTION_STOP)
+    const block = (stop >= 0 ? rest.slice(0, stop) : rest).trim()
+    if (!block) continue
+    found.push(...splitLabeledSkillList(block))
   }
   return found
 }
@@ -84,9 +100,9 @@ export function skillsFromJobDescription(description: string, jobTitle = '', see
   const explicit = extractExplicitSkills(text, [...JOB_SKILL_PHRASES])
   const catalog = extractTechnicalSkillsFromText(text, MAX_JOB_SKILLS)
   const phrases = skillsFromJobPhrases(text)
-  const mustHave = extractMustHaveBlock(description)
+  const labeled = extractLabeledSkillSections(description)
   const merged = filterInterviewJobSkills(
-    dedupeSkills([...seed, ...explicit, ...catalog, ...phrases, ...mustHave]),
+    dedupeSkills([...seed, ...explicit, ...catalog, ...phrases, ...labeled]),
     text,
   ).slice(0, MAX_JOB_SKILLS)
   return pruneGenericRoleSkills(merged, jobTitle)
