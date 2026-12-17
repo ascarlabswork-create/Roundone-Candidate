@@ -17,6 +17,7 @@ import { SavedJobTargets } from '../components/profile/SavedJobTargets.tsx'
 import { NotificationPreferencesCard } from '../components/notifications/NotificationPreferencesCard.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Avatar } from '../components/ui/identity.tsx'
+import { RoleSuggestInput } from '../components/ui/RoleSuggestInput.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import {
   EmptyState,
@@ -29,8 +30,10 @@ import {
 } from '../components/ui/primitives.tsx'
 import {
   COMPANIES,
+  TARGET_ROLES,
   TIME_WINDOWS,
 } from '../data/catalogs.ts'
+import { profileTargetRoleFromStored, profileTargetRoleSaveValue } from '../lib/candidateTargetRole.ts'
 import { candidateDisplayTimezone, formatTimezoneLabel } from '../lib/candidateTimezone.ts'
 import { preferredDateRangeError } from '../lib/dates.ts'
 import { isUuid } from '../lib/uuid.ts'
@@ -235,7 +238,7 @@ export function CandidateProfilePage() {
           timezone: snapshot.profile.timezone || 'Asia/Kolkata',
           headline: snapshot.candidate.headline ?? '',
           bio: snapshot.candidate.bio ?? '',
-          targetRole: snapshot.candidate.target_role ?? '',
+          targetRole: profileTargetRoleFromStored(snapshot.candidate.target_role),
           candidateLevel: snapshot.candidate.candidate_level ?? '',
           targetCompany: snapshot.candidate.target_company ?? '',
           interviewType: preferences.interview_type ?? '',
@@ -367,7 +370,7 @@ export function CandidateProfilePage() {
         timezone: candidateDisplayTimezone(form.timezone),
         headline: form.headline.trim() || null,
         bio: form.bio.trim() || null,
-        targetRole: form.targetRole.trim() || null,
+        targetRole: profileTargetRoleSaveValue(form.targetRole),
         candidateLevel: form.candidateLevel.trim() || null,
         targetCompany: form.targetCompany.trim() || null,
       })
@@ -616,9 +619,23 @@ export function CandidateProfilePage() {
             <ProfileSection
               icon={<Target className="h-5 w-5" />}
               title="Interview goals"
-              description="Skills and company signal drive who we recommend."
+              description="Target role, skills, and company signal drive who we recommend."
             >
               <div className="grid gap-4">
+                <div>
+                  <FieldLabel htmlFor="targetRole">Target role</FieldLabel>
+                  <RoleSuggestInput
+                    id="targetRole"
+                    options={TARGET_ROLES}
+                    placeholder="Backend Engineer, Product Manager…"
+                    value={form.targetRole}
+                    onChange={(targetRole) => setForm({ ...form, targetRole })}
+                  />
+                  <p className="mt-1 text-xs text-slate-500">
+                    Prefills from the role you chose on Welcome. This stays separate from headline and skills.
+                  </p>
+                </div>
+
                 <div>
                   <FieldLabel htmlFor="targetCompany">Target company</FieldLabel>
                   <TextInput

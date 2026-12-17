@@ -1,6 +1,7 @@
 import { extractExplicitSkills } from '../../supabase/functions/analyze-job/extract.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { extractTechnicalSkillsFromText } from '../resume/technicalSkills.ts'
+import { filterInterviewJobSkills } from './jobSkillFilter.ts'
 
 const MAX_JOB_SKILLS = 20
 
@@ -37,6 +38,13 @@ function skillsFromJobPhrases(text: string) {
   return found
 }
 
+function splitJobSkillList(value: string) {
+  return value
+    .split(/,|\/|\band\b|•|;|\|/i)
+    .map((item) => item.replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim())
+    .filter((item) => item.length >= 2 && item.length <= 40 && item.split(/\s+/).length <= 4)
+}
+
 function extractMustHaveBlock(text: string) {
   const normalized = text.replace(/\r\n/g, '\n')
   const patterns = [
@@ -49,9 +57,9 @@ function extractMustHaveBlock(text: string) {
     if (!match) continue
     for (const line of match[1].split('\n')) {
       const cleaned = line.replace(/^[\s•\-*◦\d.)]+/, '').trim()
-      if (cleaned.length < 3 || cleaned.length > 64) continue
-      if (/^(must have|required|skills)/i.test(cleaned) && cleaned.length < 24) continue
-      found.push(cleaned.replace(/\s+/g, ' '))
+      if (!cleaned) continue
+      if (/^(must have|required|skills|qualifications|requirements)\b/i.test(cleaned) && cleaned.length < 24) continue
+      found.push(...splitJobSkillList(cleaned))
     }
   }
   return found
@@ -69,14 +77,17 @@ function pruneGenericRoleSkills(skills: string[], jobTitle: string) {
   return specific.length > 0 ? specific : skills
 }
 
-/** Merge server-extracted skills with catalog and heading-style matches from the JD text. */
+/** Keep interview skills that are actually named in the JD. Drop degrees, fragments, and saved junk. */
 export function skillsFromJobDescription(description: string, jobTitle = '', seed: string[] = []) {
   const text = [jobTitle, description].filter(Boolean).join('\n\n').trim()
-  if (!text) return dedupeSkills(seed).slice(0, MAX_JOB_SKILLS)
+  if (!text) return []
   const explicit = extractExplicitSkills(text, [...JOB_SKILL_PHRASES])
   const catalog = extractTechnicalSkillsFromText(text, MAX_JOB_SKILLS)
   const phrases = skillsFromJobPhrases(text)
   const mustHave = extractMustHaveBlock(description)
-  const merged = dedupeSkills([...seed, ...explicit, ...catalog, ...phrases, ...mustHave]).slice(0, MAX_JOB_SKILLS)
+  const merged = filterInterviewJobSkills(
+    dedupeSkills([...seed, ...explicit, ...catalog, ...phrases, ...mustHave]),
+    text,
+  ).slice(0, MAX_JOB_SKILLS)
   return pruneGenericRoleSkills(merged, jobTitle)
 }

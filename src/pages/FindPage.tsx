@@ -16,7 +16,6 @@ import {
   updateCandidatePreferences,
   updateCandidateSkills,
 } from '../services/candidateProfile.ts'
-import { refreshOpenBookingMatchSkills } from '../services/bookings.ts'
 import { usePreferenceNormalization } from '../matching/usePreferenceNormalization.ts'
 import { emptyPreferences, useMatching } from '../state/matching.tsx'
 import type { TimeWindow } from '../data/catalogs.ts'
@@ -136,7 +135,7 @@ export function FindPage() {
         preferredDate: form.preferredDate || null,
         preferredDateEnd: form.preferredDateEnd || null,
         preferredTimeWindow: form.preferredTime || null,
-      }).then(() => refreshOpenBookingMatchSkills(skills)),
+      }),
       // Merge Find skills into the profile — never replace the full skill list with this search only.
       skills.length > 0
         ? getCandidateSkills()

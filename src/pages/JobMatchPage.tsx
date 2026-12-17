@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import { Chip, EmptyState, FieldLabel, Skeleton, TextArea, TextInput } from '../components/ui/primitives.tsx'
 import { skillsFromJobDescription } from '../jobMatch/extractJobSkills.ts'
+import { SAVED_JOB_FIND_PARAM, shouldAutoFindSavedJobInterviewers } from '../jobMatch/savedJobFind.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { evaluateAtsReadiness, evaluateJdMatch, type AtsReadinessResult, type JdMatchResult } from '../resume/atsCheck.ts'
 import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
@@ -68,6 +69,8 @@ export function JobMatchPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const targetId = params.get('target')
+  const findParam = params.get(SAVED_JOB_FIND_PARAM)
+  const autoFindSavedJob = shouldAutoFindSavedJobInterviewers({ targetId, findParam })
   const [url, setUrl] = useState('')
   const [jobId, setJobId] = useState('')
   const [paste, setPaste] = useState('')
@@ -93,6 +96,9 @@ export function JobMatchPage() {
   const resumeInputRef = useRef<HTMLInputElement | null>(null)
   const resumeResultsRef = useRef<HTMLDivElement | null>(null)
   const resumePasteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const autoFindKey = useRef<string | null>(null)
+  const autoFindScrolled = useRef(false)
+  const resultsRef = useRef<HTMLElement | null>(null)
 
   function applyResumeChecks(text: string, draft: ReviewDraft) {
     const clipped = text.trim().slice(0, RESUME_TEXT_MAX)
@@ -314,6 +320,24 @@ export function JobMatchPage() {
       setFinding(false)
     }
   }
+
+  useEffect(() => {
+    if (!autoFindSavedJob || loadingTarget || !review || !targetId) return
+    const key = `${targetId}:${review.skills.join('|')}`
+    if (autoFindKey.current === key) return
+    autoFindKey.current = key
+    void loadMatches(1, '')
+    // loadMatches is recreated each render; the autoFindKey guard keeps this search once per saved job.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFindSavedJob, loadingTarget, review, targetId])
+
+  useEffect(() => {
+    if (!autoFindSavedJob || finding || !matches || autoFindScrolled.current) return
+    autoFindScrolled.current = true
+    window.requestAnimationFrame(() => {
+      resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }, [autoFindSavedJob, finding, matches])
 
   const totalPages = matches ? Math.max(1, Math.ceil(matches.total / matches.pageSize)) : 1
 
@@ -615,8 +639,16 @@ export function JobMatchPage() {
         </Motion>
       ) : null}
 
-      {matches ? (
+      {autoFindSavedJob && finding && !matches ? (
         <section className="job-match-fade-up mx-auto mt-10 max-w-6xl px-4 sm:px-6">
+          <h2 className="text-xl font-semibold text-navy-950">Finding interviewers for this job</h2>
+          <p className="mt-1 text-sm text-slate-600">Searching listed interviewers by skill overlap with this posting.</p>
+          <Skeleton className="mt-6 h-40" />
+        </section>
+      ) : null}
+
+      {matches ? (
+        <section ref={resultsRef} id="job-match-results" className="job-match-fade-up mx-auto mt-10 max-w-6xl px-4 sm:px-6">
           <Motion className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 className="text-xl font-semibold text-navy-950">Interviewers for this job</h2>
