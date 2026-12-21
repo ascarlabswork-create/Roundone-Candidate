@@ -16,7 +16,9 @@ import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
 import {
   analyzeJobText,
   analyzeJobUrl,
+  inferJobSkills,
   JobAnalysisError,
+  type JobSkillInference,
   UNREADABLE_JOB_MESSAGE,
   type JobAnalysis,
 } from '../services/jobAnalysis.ts'
@@ -80,6 +82,9 @@ export function JobMatchPage() {
   const [analyzeError, setAnalyzeError] = useState('')
   const [review, setReview] = useState<ReviewDraft | null>(null)
   const [skillsEdited, setSkillsEdited] = useState(false)
+  const [inferringSkills, setInferringSkills] = useState(false)
+  const [inference, setInference] = useState<JobSkillInference | null>(null)
+  const inferenceRun = useRef(0)
   const [savedId, setSavedId] = useState<string | null>(targetId)
   const [finding, setFinding] = useState(false)
   const [findError, setFindError] = useState('')
@@ -110,7 +115,9 @@ export function JobMatchPage() {
       setJdMatch(null)
       return false
     }
-    const jobSkills = skillsFromJobDescription(draft.description, draft.jobTitle, draft.skills)
+    const jobSkills = inference
+      ? draft.skills
+      : skillsFromJobDescription(draft.description, draft.jobTitle, draft.skills)
     setAtsResult(evaluateAtsReadiness(clipped))
     setJdMatch(evaluateJdMatch(clipped, draft.description, draft.jobTitle, jobSkills))
     setResumeCheckKey((value) => value + 1)
@@ -121,6 +128,29 @@ export function JobMatchPage() {
     return true
   }
 
+  /** When a job names no skills, infer them from its title and responsibilities. */
+  async function fillInferredSkills(draft: ReviewDraft) {
+    const run = inferenceRun.current + 1
+    inferenceRun.current = run
+    setInference(null)
+    if (draft.skills.length > 0) return
+    if (!draft.description.trim() && !draft.jobTitle.trim()) return
+    setInferringSkills(true)
+    try {
+      const result = await inferJobSkills(draft.description, draft.jobTitle)
+      if (inferenceRun.current !== run || result.skills.length === 0) return
+      setReview((current) => {
+        if (!current || current.skills.length > 0) return current
+        if (current.description !== draft.description || current.jobTitle !== draft.jobTitle) return current
+        return { ...current, skills: dedupeSkills(result.skills.map((item) => item.skill)) }
+      })
+      setInference(result)
+      setMatches(null)
+    } finally {
+      if (inferenceRun.current === run) setInferringSkills(false)
+    }
+  }
+
   useEffect(() => {
     if (!targetId) return
     let cancelled = false
@@ -128,7 +158,9 @@ export function JobMatchPage() {
     getJobTarget(targetId)
       .then((target) => {
         if (cancelled || !target) return
-        setReview(draftFromTarget(target))
+        const draft = draftFromTarget(target)
+        setReview(draft)
+        void fillInferredSkills(draft)
         setSavedId(target.id)
         setSkillsEdited(false)
         if (target.sourceUrl) setUrl(target.sourceUrl)
@@ -191,6 +223,7 @@ export function JobMatchPage() {
             }
           : next
       setReview(merged)
+      void fillInferredSkills(merged)
       setSkillsEdited(false)
       if (merged.jobId) setJobId(merged.jobId)
       setShowPaste(false)
@@ -217,6 +250,7 @@ export function JobMatchPage() {
       const analysis = await analyzeJobText(paste, jobId)
       const next = draftFromAnalysis(analysis, jobId)
       setReview(next)
+      void fillInferredSkills(next)
       setSkillsEdited(false)
       if (next.jobId) setJobId(next.jobId)
       try {
@@ -238,6 +272,7 @@ export function JobMatchPage() {
     setReview(next)
     setSkillsEdited(false)
     setMatches(null)
+    void fillInferredSkills(next)
     if (resumeText.trim()) applyResumeChecks(resumeText, next)
   }
 
@@ -301,12 +336,12 @@ export function JobMatchPage() {
   async function loadMatches(nextPage: number, nextSearch: string) {
     if (!review) return
     const enriched = skillsFromJobDescription(review.description, review.jobTitle, review.skills)
-    const skills = skillsEdited ? review.skills : enriched
+    const skills = skillsEdited || inference ? review.skills : enriched
     if (skills.length === 0) {
       setFindError("We couldn't identify interview skills from this posting. Add the required skills manually to continue.")
       return
     }
-    if (!skillsEdited && enriched.length !== review.skills.length) {
+    if (!skillsEdited && !inference && enriched.length !== review.skills.length) {
       setReview({ ...review, skills: enriched })
     }
     setFinding(true)
@@ -523,14 +558,29 @@ export function JobMatchPage() {
                 <p className="text-xs font-semibold uppercase tracking-wide text-indigo-800">Required interview skills</p>
                 <p className="mt-1 text-sm text-slate-600">Matched against interviewer profiles — add or remove before finding people.</p>
               </div>
-              <Button type="button" size="sm" variant="outline" onClick={refreshSkillsFromDescription}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={inferringSkills}
+                onClick={refreshSkillsFromDescription}
+              >
                 <span className="inline-flex items-center gap-2">
-                  <RefreshCw className="h-4 w-4" aria-hidden />
+                  {inferringSkills ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" aria-hidden />
+                  )}
                   Refresh from JD
                 </span>
               </Button>
             </div>
-            {review.skills.length === 0 ? (
+            {review.skills.length === 0 && inferringSkills ? (
+              <p className="mt-3 inline-flex items-center gap-2 text-sm text-indigo-900">
+                <Sparkles className="h-4 w-4 animate-pulse" aria-hidden />
+                This posting doesn’t list skills by name — reading the title and every responsibility to work them out…
+              </p>
+            ) : review.skills.length === 0 ? (
               jdSkillSuggestions.length > 0 ? (
                 <div className="mt-3">
                   <p className="text-sm text-amber-900">
@@ -552,13 +602,34 @@ export function JobMatchPage() {
                 </p>
               )
             ) : (
-              <div className="job-match-skill-stagger mt-3 flex flex-wrap gap-2">
-                {review.skills.map((skill) => (
-                  <Chip key={skill} active onClick={() => removeSkill(skill)}>
-                    {skill} ×
-                  </Chip>
-                ))}
-              </div>
+              <>
+                {inference ? (
+                  <p className="mt-3 flex items-start gap-2 text-sm text-indigo-900">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                    <span>
+                      This posting doesn’t name skills, so{' '}
+                      {inference.source === 'ai' ? 'AI analysed' : 'we analysed'} the job title and responsibilities to
+                      infer them. Hover a skill to see the line it comes from, and remove any that don’t fit.
+                    </span>
+                  </p>
+                ) : null}
+                <div className="job-match-skill-stagger mt-3 flex flex-wrap gap-2">
+                  {review.skills.map((skill) => {
+                    const evidence = inference?.skills.find((item) => item.skill.toLowerCase() === skill.toLowerCase())
+                      ?.evidence
+                    return (
+                      <Chip
+                        key={skill}
+                        active
+                        title={evidence ? `From the job: “${evidence}”` : undefined}
+                        onClick={() => removeSkill(skill)}
+                      >
+                        {skill} ×
+                      </Chip>
+                    )
+                  })}
+                </div>
+              </>
             )}
             <Motion className="relative z-40 mt-4 overflow-visible">
               <SkillMultiInput

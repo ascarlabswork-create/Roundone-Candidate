@@ -62,15 +62,18 @@ export function Chip({
   children,
   active,
   onClick,
+  title,
 }: {
   children: ReactNode
   active?: boolean
   onClick?: () => void
+  title?: string
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      title={title}
       className={cn(
         'cursor-pointer rounded-full border px-3 py-1.5 text-sm transition-colors disabled:cursor-not-allowed',
         active

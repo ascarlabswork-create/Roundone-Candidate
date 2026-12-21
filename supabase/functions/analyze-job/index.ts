@@ -91,6 +91,83 @@ async function maybeGround(job: ExtractedJob, sourceText: string) {
   }
 }
 
+const MAX_INFERRED_SKILLS = 10;
+
+function normalizeForMatch(value: string) {
+  return value.toLowerCase().replace(/[“”"'‘’`]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** AI reads the JD in detail and infers interview skills, each backed by a quote from the posting. */
+async function inferSkills(jobTitle: string, description: string) {
+  const apiKey = Deno.env.get("MATCHING_AI_API_KEY") ?? "";
+  const model = Deno.env.get("MATCHING_AI_MODEL") ?? "gpt-4o-mini";
+  const baseUrl = (Deno.env.get("MATCHING_AI_BASE_URL") ?? "https://api.openai.com/v1").replace(/\/$/, "");
+  if (!apiKey) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: [
+              "You are a senior recruiter preparing a mock interview for this job.",
+              "Read the job title and every responsibility and requirement in the description carefully.",
+              "Identify the 6-10 skills an interviewer would actually test for this role:",
+              "tools and technologies, methods, domain knowledge, and core professional abilities that the duties clearly require.",
+              "Infer skills from duties even when they are not named, e.g. 'reconcile vendor payments' implies Reconciliation and Accounts Payable;",
+              "'build dashboards for leadership' implies Data Visualization.",
+              "Use short standard skill names (1-4 words, Title Case) like 'Vendor Management', 'SQL', 'Financial Reporting'.",
+              "Order by importance for the interview.",
+              "Never output degrees, years of experience, company names, locations, salary, benefits, or personality traits like 'hard working'.",
+              "For each skill give evidence: an exact quote of at most 15 words copied from the job title or description that implies it.",
+              'Return JSON: {"skills":[{"skill":"...","evidence":"..."}]}',
+            ].join(" "),
+          },
+          {
+            role: "user",
+            content: JSON.stringify({ job_title: jobTitle, description: description.slice(0, 12000) }),
+          },
+        ],
+      }),
+    });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const content = payload?.choices?.[0]?.message?.content;
+    const parsed = asRecord(typeof content === "string" ? JSON.parse(content) : content);
+    const rows = Array.isArray(parsed?.skills) ? parsed.skills : [];
+    const source = normalizeForMatch(`${jobTitle}\n${description}`);
+    const seen = new Set<string>();
+    const skills: Array<{ skill: string; evidence: string }> = [];
+    for (const item of rows) {
+      const row = asRecord(item);
+      const skill = typeof row?.skill === "string" ? row.skill.replace(/\s+/g, " ").trim() : "";
+      const evidence = typeof row?.evidence === "string" ? row.evidence.replace(/\s+/g, " ").trim() : "";
+      if (skill.length < 2 || skill.length > 40 || skill.split(" ").length > 4) continue;
+      if (/\b(?:degree|bachelor|master|years?|salary|benefits?)\b/i.test(skill)) continue;
+      const quote = normalizeForMatch(evidence.replace(/^[.…\s]+|[.…\s]+$/g, ""));
+      if (quote.length < 3 || !source.includes(quote)) continue;
+      const key = skill.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      skills.push({ skill, evidence: evidence.slice(0, 160) });
+      if (skills.length >= MAX_INFERRED_SKILLS) break;
+    }
+    return skills;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function publicJob(job: ExtractedJob) {
   return {
     company_name: job.company_name,
@@ -121,6 +198,17 @@ Deno.serve(async (req) => {
 
   const mode = typeof body.mode === "string" ? body.mode : "url";
   const jobId = typeof body.job_id === "string" ? body.job_id.trim().slice(0, 80) : "";
+
+  if (mode === "infer_skills") {
+    const description = typeof body.description === "string" ? body.description.trim() : "";
+    const jobTitle = typeof body.job_title === "string" ? body.job_title.trim().slice(0, 200) : "";
+    if (description.length < 20 && !jobTitle) {
+      return json(400, { error: "invalid_body", message: "Add a job title or description first." });
+    }
+    const skills = await inferSkills(jobTitle, description);
+    if (!skills) return json(503, { error: "ai_unavailable", skills: [] });
+    return json(200, { skills, source: "ai" });
+  }
 
   if (mode === "manual") {
     const description = typeof body.description === "string" ? body.description.trim() : "";
