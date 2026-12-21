@@ -1345,6 +1345,131 @@ Rules:
   return json(200, { improved_text: improved });
 }
 
+const ATS_DOC_TARGETS = ["all", "summary", "skills", "experience", "projects", "education"];
+
+function readDocEntries(value: unknown, maxItems: number) {
+  return (Array.isArray(value) ? value : [])
+    .map((item) => asRecord(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item))
+    .slice(0, maxItems);
+}
+
+function cleanDocBullets(value: unknown, maxItems: number) {
+  return readStringList(value, maxItems, 320).filter((bullet) => !ATS_IMPROVE_BANNED.test(bullet));
+}
+
+/** Structured resume rewrite: returns the same JSON shape the Resume Studio edits. */
+async function handleAtsResumeDoc(
+  body: Record<string, unknown>,
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+) {
+  const resumeText = readString(body.resume_text ?? body.resumeText, 14000);
+  const resumeDoc = asRecord(body.resume_doc ?? body.resumeDoc);
+  const jobDescription = readString(body.job_description ?? body.jobDescription, 12000);
+  const matchedSkills = readStringList(body.matched_skills ?? body.matchedSkills, 16, 48);
+  const missingSkills = readStringList(body.missing_skills ?? body.missingSkills, 16, 48);
+  const requestedTarget = readString(body.target, 20) || "all";
+  const target = ATS_DOC_TARGETS.includes(requestedTarget) ? requestedTarget : "all";
+
+  if (!resumeDoc && resumeText.length < 60) {
+    return json(400, { error: "insufficient_resume_evidence" });
+  }
+
+  const system = `You are an expert resume writer and ATS specialist. You receive a resume already split into structured JSON (resume_doc) plus the raw text it came from, and optionally a job description.
+Return JSON only, exactly this shape:
+{
+  "resume": {
+    "headline": string,
+    "summary": string,
+    "skills": [{ "label": string, "items": string[] }],
+    "experience": [{ "title": string, "company": string, "location": string, "start": string, "end": string, "bullets": string[] }],
+    "projects": [{ "name": string, "tech": string, "start": string, "end": string, "bullets": string[] }],
+    "education": [{ "degree": string, "school": string, "location": string, "start": string, "end": string, "details": string }]
+  },
+  "coaching_notes": string[]
+}
+
+Target section: "${target}". If it is not "all", only rewrite that section and copy every other section unchanged.
+
+Honesty rules (never break):
+- Never invent employers, job titles, dates, degrees, schools, certifications, metrics, or tools. Keep every experience/education entry, in the same order, with the same title, company and dates.
+- Skills may only contain tools/skills that appear in resume_doc or resume_text. Never add job-description skills the candidate has not shown.
+- If a bullet has no number, do not make one up. Keep it qualitative, and add a coaching note suggesting which metric to add.
+- Remove template placeholders (e.g. "[University Name]", "Company name", "month/Year") instead of repeating them.
+
+Quality rules (follow professional resume standards):
+- Summary: 2–4 sentences, no "I"/"my". Lead with role + years of experience, then the strongest tools${jobDescription ? " that overlap with the job description" : ""}, then one concrete result taken from the bullets.
+- Bullets: 3–6 per recent role, 2–3 for older roles, 1–3 per project. Each starts with a strong past-tense action verb (present tense only for the current role), follows "accomplished X, measured by Y, by doing Z" where the facts allow, names the tool used, and stays under ~28 words. No "Responsible for", "Worked on", "Helped", "Involved in". No trailing periods. Split run-on paragraphs into separate bullets. Drop duplicate bullets and headers like "Roles and Responsibilities".
+- Skills: 4–8 category groups (e.g. Languages, Cloud, DevOps & CI/CD, Containers & Orchestration, Monitoring, Databases, Tools). No sentences, no proficiency bars, no "Skills on resume:" prefixes.
+- Dates: "Mon YYYY" (e.g. "Jan 2022"), use "Present" for current roles. Leave blank if unknown.
+${jobDescription ? "- Tailor to the job description: put the most relevant bullets first within each role, order skill groups and items by relevance, and mirror the job description's exact keyword spelling when the candidate truly has that skill." : "- No job description: optimize for general clarity, impact and ATS keyword coverage."}
+- coaching_notes: up to 6 short, specific actions for the candidate (missing metrics, missing job-description skills to add only if real, sections to add). Never put coaching text inside the resume.
+- Never claim hiring probability, guarantees, or ATS scores.`;
+
+  const completed = await completeJson(
+    apiKey,
+    model,
+    baseUrl,
+    system,
+    {
+      target,
+      resume_doc: resumeDoc,
+      resume_text: resumeText || null,
+      job_description: jobDescription || null,
+      matched_skills: matchedSkills,
+      missing_skills_from_job_description: missingSkills,
+    },
+    40000,
+    0.25,
+  );
+  if (completed instanceof Response) return completed;
+
+  const resume = asRecord(completed.resume);
+  if (!resume) {
+    console.log(JSON.stringify({ event: "ats_doc_empty" }));
+    return json(502, { error: "malformed_json" });
+  }
+
+  const cleaned = {
+    headline: readString(resume.headline, 120),
+    summary: ATS_IMPROVE_BANNED.test(readString(resume.summary, 1200)) ? "" : readString(resume.summary, 1200),
+    skills: readDocEntries(resume.skills, 10)
+      .map((group) => ({ label: readString(group.label, 50), items: readStringList(group.items, 30, 60) }))
+      .filter((group) => group.items.length > 0),
+    experience: readDocEntries(resume.experience, 15).map((entry) => ({
+      title: readString(entry.title, 120),
+      company: readString(entry.company, 120),
+      location: readString(entry.location, 80),
+      start: readString(entry.start, 30),
+      end: readString(entry.end, 30),
+      bullets: cleanDocBullets(entry.bullets, 10),
+    })),
+    projects: readDocEntries(resume.projects, 10).map((entry) => ({
+      name: readString(entry.name, 120),
+      tech: readString(entry.tech, 240),
+      start: readString(entry.start, 30),
+      end: readString(entry.end, 30),
+      bullets: cleanDocBullets(entry.bullets, 6),
+    })),
+    education: readDocEntries(resume.education, 8).map((entry) => ({
+      degree: readString(entry.degree, 160),
+      school: readString(entry.school, 160),
+      location: readString(entry.location, 80),
+      start: readString(entry.start, 30),
+      end: readString(entry.end, 30),
+      details: readString(entry.details, 300),
+    })),
+  };
+  const coachingNotes = readStringList(completed.coaching_notes ?? completed.coachingNotes, 6, 240).filter(
+    (note) => !ATS_IMPROVE_BANNED.test(note),
+  );
+
+  console.log(JSON.stringify({ event: "ats_doc_ok", target, roles: cleaned.experience.length, has_jd: Boolean(jobDescription) }));
+  return json(200, { resume: cleaned, coaching_notes: coachingNotes });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
@@ -1393,6 +1518,9 @@ Deno.serve(async (req) => {
   }
   if (readString(body.mode, 32) === "ats_improve") {
     return await handleAtsImprove(body, apiKey, model, baseUrl);
+  }
+  if (readString(body.mode, 32) === "ats_resume_doc") {
+    return await handleAtsResumeDoc(body, apiKey, model, baseUrl);
   }
 
   const prefsRow = asRecord(body.preferences) ?? {};
