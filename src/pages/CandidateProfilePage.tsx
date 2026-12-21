@@ -365,23 +365,25 @@ export function CandidateProfilePage() {
     setSaveError(null)
     setSaveSuccess(false)
     try {
-      await updateCandidateProfile({
-        fullName: form.fullName,
-        timezone: candidateDisplayTimezone(form.timezone),
-        headline: form.headline.trim() || null,
-        bio: form.bio.trim() || null,
-        targetRole: profileTargetRoleSaveValue(form.targetRole),
-        candidateLevel: form.candidateLevel.trim() || null,
-        targetCompany: form.targetCompany.trim() || null,
-      })
-      await updateCandidatePreferences({
-        interviewType: form.interviewType.trim() || null,
-        skills: form.skills,
-        preferredDate: form.preferredDate || null,
-        preferredDateEnd: form.preferredDateEnd || null,
-        preferredTimeWindow: form.preferredTime || null,
-      })
-      const skills = await updateCandidateSkills(form.skills)
+      const [, , skills] = await Promise.all([
+        updateCandidateProfile({
+          fullName: form.fullName,
+          timezone: candidateDisplayTimezone(form.timezone),
+          headline: form.headline.trim() || null,
+          bio: form.bio.trim() || null,
+          targetRole: profileTargetRoleSaveValue(form.targetRole),
+          candidateLevel: form.candidateLevel.trim() || null,
+          targetCompany: form.targetCompany.trim() || null,
+        }),
+        updateCandidatePreferences({
+          interviewType: form.interviewType.trim() || null,
+          skills: form.skills,
+          preferredDate: form.preferredDate || null,
+          preferredDateEnd: form.preferredDateEnd || null,
+          preferredTimeWindow: form.preferredTime || null,
+        }),
+        updateCandidateSkills(form.skills),
+      ])
       const next = { ...form, skills }
       setForm(next)
       setSavedForm(next)
