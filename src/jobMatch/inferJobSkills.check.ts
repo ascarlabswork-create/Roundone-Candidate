@@ -1,4 +1,4 @@
-import { inferSkillsFromJob } from './inferJobSkills.ts'
+import { inferSkillsFromJob, isGenericTrait } from './inferJobSkills.ts'
 
 function expect(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
@@ -33,5 +33,21 @@ for (const skill of ['Accounting', 'Reconciliation', 'Invoicing', 'Taxation']) {
 }
 
 expect(inferSkillsFromJob('Apply this week.', '').length === 0, 'nothing to infer from an empty posting')
+
+for (const trait of ['Collaboration', 'Documentation', 'Problem Solving', 'Communication', 'Strong communication skills', 'Teamwork', 'Cross-functional Collaboration', 'Attention to Detail']) {
+  expect(isGenericTrait(trait), `${trait} is treated as a generic trait`)
+}
+for (const skill of ['Software Testing', 'Technical Support', 'Reporting', 'Vendor Management', 'API Documentation Tools']) {
+  expect(!isGenericTrait(skill), `${skill} stays a skill`)
+}
+const supportJd = inferSkillsFromJob(
+  'Collaborate with developers, write documentation for releases, communicate with users and solve problems in the mobile app. Perform regression testing before each release.',
+  'Application Support Engineer',
+)
+expect(
+  !names(supportJd).some((skill) => isGenericTrait(skill)),
+  `no generic traits inferred (got ${JSON.stringify(names(supportJd))})`,
+)
+expect(names(supportJd).includes('Software Testing'), 'regression testing line still infers Software Testing')
 
 console.log('inferJobSkills.check passed')

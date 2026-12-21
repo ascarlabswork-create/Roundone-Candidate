@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase.ts'
-import { inferSkillsFromJob, type InferredJobSkill } from '../jobMatch/inferJobSkills.ts'
+import { inferSkillsFromJob, isGenericTrait, type InferredJobSkill } from '../jobMatch/inferJobSkills.ts'
 import { preserveReviewedSkills } from '../jobMatch/review.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 
@@ -104,7 +104,7 @@ async function inferJobSkillsRemote(description: string, jobTitle: string): Prom
       skill: typeof row.skill === 'string' ? row.skill.trim() : '',
       evidence: typeof row.evidence === 'string' ? row.evidence.trim() : '',
     }))
-    .filter((row) => row.skill.length >= 2)
+    .filter((row) => row.skill.length >= 2 && !isGenericTrait(row.skill))
 }
 
 /**

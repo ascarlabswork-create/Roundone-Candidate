@@ -93,6 +93,9 @@ async function maybeGround(job: ExtractedJob, sourceText: string) {
 
 const MAX_INFERRED_SKILLS = 10;
 
+const GENERIC_TRAIT =
+  /^(?:(?:effective |strong |good |excellent |written |verbal |cross[- ]functional |team )?(?:communication|collaboration|teamwork|team ?work|team player|coordination|documentation|problem[- ]solving|critical thinking|analytical (?:skills|thinking)|attention to detail|time management|multitasking|multi-tasking|organi[sz]ation(?:al skills)?|adaptability|flexibility|interpersonal skills|self[- ]motivated|work ethic|ownership|accountability|creativity|learning|quick learner|positive attitude|coordination skills)(?: skills)?)$/i;
+
 function normalizeForMatch(value: string) {
   return value.toLowerCase().replace(/[“”"'‘’`]/g, "").replace(/\s+/g, " ").trim();
 }
@@ -125,8 +128,12 @@ async function inferSkills(jobTitle: string, description: string) {
               "Infer skills from duties even when they are not named, e.g. 'reconcile vendor payments' implies Reconciliation and Accounts Payable;",
               "'build dashboards for leadership' implies Data Visualization.",
               "Use short standard skill names (1-4 words, Title Case) like 'Vendor Management', 'SQL', 'Financial Reporting'.",
+              "Be specific: name the concrete technology, method, or domain the duties point to (e.g. 'Android Development', 'Manual Testing', 'REST APIs')",
+              "rather than broad labels like 'App Development' or 'Technical Skills'.",
               "Order by importance for the interview.",
               "Never output degrees, years of experience, company names, locations, salary, benefits, or personality traits like 'hard working'.",
+              "Never output generic work habits that apply to every job: Communication, Collaboration, Teamwork, Coordination,",
+              "Documentation, Problem Solving, Critical Thinking, Attention to Detail, Time Management, Multitasking, Adaptability, Leadership qualities.",
               "For each skill give evidence: an exact quote of at most 15 words copied from the job title or description that implies it.",
               'Return JSON: {"skills":[{"skill":"...","evidence":"..."}]}',
             ].join(" "),
@@ -152,6 +159,7 @@ async function inferSkills(jobTitle: string, description: string) {
       const evidence = typeof row?.evidence === "string" ? row.evidence.replace(/\s+/g, " ").trim() : "";
       if (skill.length < 2 || skill.length > 40 || skill.split(" ").length > 4) continue;
       if (/\b(?:degree|bachelor|master|years?|salary|benefits?)\b/i.test(skill)) continue;
+      if (GENERIC_TRAIT.test(skill)) continue;
       const quote = normalizeForMatch(evidence.replace(/^[.…\s]+|[.…\s]+$/g, ""));
       if (quote.length < 3 || !source.includes(quote)) continue;
       const key = skill.toLowerCase();

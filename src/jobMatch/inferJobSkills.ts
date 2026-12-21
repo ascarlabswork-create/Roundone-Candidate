@@ -9,6 +9,14 @@ export type InferredJobSkill = {
 const MAX_INFERRED = 10
 const MAX_FROM_ROLE = 5
 
+/** Generic traits and work habits: true of every job, so they never count as interview skills. */
+const GENERIC_TRAIT =
+  /^(?:(?:effective |strong |good |excellent |written |verbal |cross[- ]functional |team )?(?:communication|collaboration|teamwork|team ?work|team player|coordination|documentation|problem[- ]solving|critical thinking|analytical (?:skills|thinking)|attention to detail|time management|multitasking|multi-tasking|organi[sz]ation(?:al skills)?|adaptability|flexibility|interpersonal skills|self[- ]motivated|work ethic|ownership|accountability|creativity|learning|quick learner|positive attitude|coordination skills)(?: skills)?)$/i
+
+export function isGenericTrait(skill: string) {
+  return GENERIC_TRAIT.test(skill.trim().replace(/\s+/g, ' '))
+}
+
 /** Core interview skills for a role, keyed by words in the job title (or the opening of the JD). */
 const ROLE_PROFILES: Array<{ pattern: RegExp; skills: string[] }> = [
   { pattern: /\bfront[- ]?end\b|\bui developer\b|\breact (?:developer|engineer)\b/i, skills: ['JavaScript', 'React', 'HTML', 'CSS', 'TypeScript'] },
@@ -38,16 +46,16 @@ const ROLE_PROFILES: Array<{ pattern: RegExp; skills: string[] }> = [
   { pattern: /\bseo\b/i, skills: ['SEO', 'Keyword Research', 'Google Analytics', 'Content Marketing'] },
   { pattern: /\bcontent writer\b|\bcopywriter\b|\btechnical writer\b|\beditor\b/i, skills: ['Content Writing', 'Copywriting', 'Editing', 'SEO'] },
   { pattern: /\bsales\b|\bbusiness development\b|\baccount executive\b|\bbde\b|\bbdm\b|\binside sales\b/i, skills: ['Sales', 'Lead Generation', 'Negotiation', 'CRM', 'Client Relationship Management'] },
-  { pattern: /\bcustomer (?:support|service|success|care)\b|\bsupport executive\b|\bcall cent(?:er|re)\b|\bbpo\b/i, skills: ['Customer Service', 'Communication', 'Problem Solving', 'CRM', 'Ticketing Systems'] },
+  { pattern: /\bcustomer (?:support|service|success|care)\b|\bsupport executive\b|\bcall cent(?:er|re)\b|\bbpo\b/i, skills: ['Customer Service', 'CRM', 'Ticketing Systems', 'Complaint Handling'] },
   { pattern: /\brecruit|\btalent acquisition\b/i, skills: ['Recruitment', 'Talent Acquisition', 'Sourcing', 'Interviewing', 'Onboarding'] },
   { pattern: /\bhuman resources\b|\bhr (?:executive|manager|generalist|business partner|associate)\b/i, skills: ['HR Operations', 'Employee Relations', 'Recruitment', 'HR Policies', 'Payroll'] },
   { pattern: /\bfinancial analyst\b|\bfp&a\b|\bfinance analyst\b/i, skills: ['Financial Analysis', 'Financial Modeling', 'Excel', 'Budgeting', 'Forecasting'] },
   { pattern: /\baccountant\b|\baccounts (?:executive|assistant|manager)\b|\baccounting\b|\bchartered accountant\b|\bfinance (?:executive|associate)\b/i, skills: ['Accounting', 'Financial Reporting', 'Excel', 'Taxation', 'Reconciliation'] },
   { pattern: /\bsupply chain\b|\blogistics\b|\bprocurement\b|\bpurchase (?:executive|manager)\b|\bwarehouse\b/i, skills: ['Supply Chain Management', 'Logistics', 'Procurement', 'Inventory Management', 'Vendor Management'] },
   { pattern: /\boperations\b|\bops (?:executive|manager|associate)\b/i, skills: ['Operations Management', 'Process Improvement', 'Vendor Management', 'Excel', 'Reporting'] },
-  { pattern: /\bcoordinator\b|\badministrat(?:or|ive)\b|\boffice (?:manager|assistant|executive)\b|\bexecutive assistant\b|\bfront office\b/i, skills: ['Scheduling', 'MS Office', 'Documentation', 'Communication', 'Coordination'] },
-  { pattern: /\bteacher\b|\btutor\b|\btrainer\b|\bfaculty\b|\blecturer\b|\beducator\b/i, skills: ['Teaching', 'Curriculum Planning', 'Classroom Management', 'Communication'] },
-  { pattern: /\bconsultant\b/i, skills: ['Problem Solving', 'Client Management', 'Business Analysis', 'Presentation'] },
+  { pattern: /\bcoordinator\b|\badministrat(?:or|ive)\b|\boffice (?:manager|assistant|executive)\b|\bexecutive assistant\b|\bfront office\b/i, skills: ['Scheduling', 'MS Office', 'Excel', 'Calendar Management', 'Data Entry'] },
+  { pattern: /\bteacher\b|\btutor\b|\btrainer\b|\bfaculty\b|\blecturer\b|\beducator\b/i, skills: ['Teaching', 'Curriculum Planning', 'Lesson Planning', 'Classroom Management'] },
+  { pattern: /\bconsultant\b/i, skills: ['Client Management', 'Business Analysis', 'Stakeholder Management', 'Presentation'] },
 ]
 
 /** Responsibilities that imply an interviewable skill even when no tool is named. */
@@ -76,7 +84,6 @@ const DUTY_CUES: Array<{ skill: string; pattern: RegExp }> = [
   { skill: 'SEO', pattern: /\bseo\b|\bsearch engine optimi[sz]ation\b/i },
   { skill: 'Campaign Management', pattern: /\bcampaigns?\b/i },
   { skill: 'Content Writing', pattern: /\bwrit(?:e|ing) (?:content|blogs?|articles|copy)\b|\bcontent creation\b/i },
-  { skill: 'Documentation', pattern: /\bdocumentation\b|\bmaintain (?:records|documents|files)\b|\brecord[- ]keeping\b/i },
   { skill: 'Data Entry', pattern: /\bdata entry\b/i },
   { skill: 'Data Analysis', pattern: /\banaly[sz](?:e|es|ing) (?:data|trends|metrics|performance)\b|\bdata analys[ie]s\b|\binsights\b/i },
   { skill: 'Data Visualization', pattern: /\bdashboards?\b|\bdata visuali[sz]ation\b/i },
@@ -92,12 +99,9 @@ const DUTY_CUES: Array<{ skill: string; pattern: RegExp }> = [
   { skill: 'Event Management', pattern: /\bevents?\b.*\b(?:organi[sz]e|plan|manage|coordinate)\b|\b(?:organi[sz]e|plan|manage|coordinate)\b.*\bevents?\b/i },
   { skill: 'Risk Management', pattern: /\brisks?\b/i },
   { skill: 'Contract Management', pattern: /\bcontracts?\b|\bagreements\b/i },
-  { skill: 'Cross-functional Collaboration', pattern: /\bcross[- ]functional\b|\bcoordinat(?:e|es|ing) with (?:internal )?(?:teams|departments)\b|\bwork closely with\b/i },
   { skill: 'Customer Service', pattern: /\bcustomer (?:support|service|queries|complaints|issues)\b|\bresolve (?:customer|client) (?:queries|issues|complaints)\b/i },
   { skill: 'Stakeholder Management', pattern: /\bstakeholders?\b/i },
   { skill: 'Presentation', pattern: /\bpresent(?:ations?|ing) (?:to|findings|results)\b|\bpresentations?\b/i },
-  { skill: 'Communication', pattern: /\bcommunicat(?:e|es|ed|ing|ion|ions)\b/i },
-  { skill: 'Problem Solving', pattern: /\bproblem[- ]solving\b|\bsolve (?:problems|issues)\b/i },
   { skill: 'Financial Reporting', pattern: /\bfinancial (?:reports?|reporting|statements)\b/i },
   { skill: 'Reconciliation', pattern: /\breconcil(?:e|es|ed|ing|iation|iations)\b/i },
   { skill: 'Bookkeeping', pattern: /\bbookkeep(?:ing|er)?\b|\bledgers?\b/i },
@@ -137,7 +141,7 @@ export function inferSkillsFromJob(description: string, jobTitle = ''): Inferred
 
   function add(rawSkill: string, evidence: string) {
     const skill = skillDisplayName(rawSkill) || rawSkill
-    if (!skill) return
+    if (!skill || isGenericTrait(skill)) return
     const key = skill.toLowerCase()
     if (seen.has(key)) return
     if (jobTitle && key === jobTitle.trim().toLowerCase()) return
