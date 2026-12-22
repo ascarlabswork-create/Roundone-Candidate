@@ -10,6 +10,7 @@ export type SignUpInput = {
   password: string
   fullName?: string
   timezone?: string
+  referredByCode?: string
 }
 
 /** Path OAuth/redirect flows return to. Kept relative so the origin stays dynamic. */
@@ -81,6 +82,7 @@ export async function signUpCandidate(input: SignUpInput): Promise<SignUpResult>
         full_name: fullName,
         role: 'candidate',
         timezone: input.timezone?.trim() || candidateDisplayTimezone(),
+        ...(input.referredByCode ? { referred_by_code: input.referredByCode } : {}),
       },
     },
   })

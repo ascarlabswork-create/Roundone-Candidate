@@ -1,4 +1,4 @@
-import { Bell, HelpCircle, LogOut, Menu, Settings, X } from 'lucide-react'
+import { Bell, Gift, HelpCircle, LogOut, Menu, Settings, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { cn } from '../../lib/cn.ts'
@@ -85,6 +85,7 @@ export function Navbar() {
         <div className="flex h-14 items-center justify-between gap-2 px-3 sm:px-4">
           <Logo compact />
           <div className="flex min-w-0 items-center gap-1">
+            <ReferLink compact />
             <NotificationBell />
             <AccountMenu compact />
             <button
@@ -265,9 +266,32 @@ function AccountMenu({ compact = false }: { compact?: boolean }) {
   )
 }
 
+function ReferLink({ compact = false }: { compact?: boolean }) {
+  return (
+    <Link
+      to="/candidate/refer"
+      className={cn(
+        'inline-flex items-center gap-2 rounded-full bg-navy-950 font-semibold text-white hover:bg-navy-900',
+        compact ? 'h-9 pl-1.5 pr-2.5 text-xs' : 'mr-1 h-10 pl-2 pr-3.5 text-sm',
+      )}
+    >
+      <span
+        className={cn(
+          'flex items-center justify-center rounded-lg bg-white text-navy-950',
+          compact ? 'h-6 w-6' : 'h-7 w-7',
+        )}
+      >
+        <Gift className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} aria-hidden />
+      </span>
+      Refer
+    </Link>
+  )
+}
+
 export function SignedInDesktopBar() {
   return (
     <div className="hidden h-16 items-center justify-end gap-1 border-b border-black/[0.06] bg-white px-6 lg:flex">
+      <ReferLink />
       <NotificationBell />
       <AccountMenu />
     </div>

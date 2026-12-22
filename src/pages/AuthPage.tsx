@@ -9,6 +9,7 @@ import {
 } from '../lib/accountDeletedBanner.ts'
 import { isPasswordSignInPending } from '../lib/passwordSignIn.ts'
 import { postAuthPath } from '../lib/postAuthPath.ts'
+import { rememberReferralCode } from '../lib/referral.ts'
 import { supabase } from '../lib/supabase.ts'
 import { useSession } from '../state/session.tsx'
 
@@ -25,6 +26,10 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const isRegister = mode === 'register'
   const deletedFlag = !isRegister && isAccountDeletedFlag(params.get('deleted'))
   const [showDeletedDialog, setShowDeletedDialog] = useState(deletedFlag)
+
+  useEffect(() => {
+    rememberReferralCode(params.get('ref'))
+  }, [params])
 
   useEffect(() => {
     if (!deletedFlag) return
