@@ -224,7 +224,7 @@ function AccountMenu({ compact = false }: { compact?: boolean }) {
         {open ? (
           <div className="absolute right-0 z-50 mt-1 w-48 rounded-2xl border border-black/[0.08] bg-white py-1.5 shadow-[0_12px_32px_-16px_rgba(12,18,32,0.45)]">
             <Link
-              to="/contact"
+              to="/candidate/feedback"
               className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-navy-950 hover:bg-slate-50"
               onClick={() => setOpen(false)}
             >

@@ -9,6 +9,7 @@ import { UpdatePasswordPage } from '../pages/UpdatePasswordPage.tsx'
 import { BookPage } from '../pages/BookPage.tsx'
 import { CandidateProfilePage } from '../pages/CandidateProfilePage.tsx'
 import { SettingsPage } from '../pages/SettingsPage.tsx'
+import { ProductFeedbackPage } from '../pages/ProductFeedbackPage.tsx'
 import { ConfirmationPage } from '../pages/ConfirmationPage.tsx'
 import { ExitSurveyPage } from '../pages/ExitSurveyPage.tsx'
 import { FeedbackPage } from '../pages/FeedbackPage.tsx'
@@ -93,6 +94,7 @@ export function AppRouter() {
             <Route path="/candidate/notifications" element={<NotificationsPage />} />
             <Route path="/candidate/profile" element={<CandidateProfilePage />} />
             <Route path="/candidate/settings" element={<SettingsPage />} />
+            <Route path="/candidate/feedback" element={<ProductFeedbackPage />} />
             <Route path="/candidate/booking/confirmation" element={<ConfirmationPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>

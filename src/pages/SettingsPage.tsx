@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useSearchParams } from 'react-router-dom'
-import { Bell, Shield, Trash2, UserRound } from 'lucide-react'
+import { Bell, HelpCircle, Shield, Trash2, UserRound } from 'lucide-react'
 import { accountDeletionConfirmed } from '../account/deletion.ts'
 import { NotificationPreferencesCard } from '../components/notifications/NotificationPreferencesCard.tsx'
 import { Button } from '../components/ui/Button.tsx'
@@ -95,6 +95,13 @@ export function SettingsPage() {
               {item.label}
             </NavLink>
           ))}
+          <NavLink
+            to="/candidate/feedback"
+            className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-950"
+          >
+            <HelpCircle className="h-4 w-4 shrink-0" aria-hidden />
+            Feedback
+          </NavLink>
           <NavLink
             to="/candidate/profile"
             className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-950"
