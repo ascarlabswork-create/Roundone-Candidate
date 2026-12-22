@@ -1,7 +1,8 @@
 import { ChevronDown, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { SKILLS } from '../../data/catalogs.ts'
-import { parseSkillDraft, splitSkillDraftForCommit } from '../../matching/skillInput.ts'
+import { parseSkillDraft, shouldShowSkillSuggestions, splitSkillDraftForCommit } from '../../matching/skillInput.ts'
 import { cn } from '../../lib/cn.ts'
 import { Button } from './Button.tsx'
 import { TextInput } from './primitives.tsx'
@@ -45,15 +46,18 @@ export function SkillMultiInput({
   disabled = false,
   addLabel = 'Add',
   className,
-  hint = 'Type several at once with commas (e.g. Python, SQL), or open the list and pick multiple.',
+  hint,
   compact = false,
 }: SkillMultiInputProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const fieldRef = useRef<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(false)
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({})
   const selectedKeys = useMemo(() => selectedKeySet(selected), [selected])
   const atMax = typeof max === 'number' && selected.length >= max
   const remaining = typeof max === 'number' ? Math.max(0, max - selected.length) : Infinity
   const filter = activeToken(value)
+  const showSuggestions = open && shouldShowSkillSuggestions(value) && !disabled && !atMax
 
   const suggestions = useMemo(() => {
     const available = options.filter((skill) => !selectedKeys.has(skill.trim().toLowerCase()))
@@ -71,12 +75,45 @@ export function SkillMultiInput({
     return compact ? ranked.slice(0, 8) : ranked
   }, [options, selectedKeys, filter, compact])
 
+  useLayoutEffect(() => {
+    if (!showSuggestions) return
+    function placeMenu() {
+      const field = fieldRef.current
+      if (!field) return
+      const rect = field.getBoundingClientRect()
+      const menu = document.getElementById(`${id}-suggestions`)
+      const menuHeight = menu?.offsetHeight || 180
+      const spaceBelow = window.innerHeight - rect.bottom
+      const openUp = spaceBelow < menuHeight + 8 && rect.top > menuHeight + 8
+      const width = Math.min(rect.width, window.innerWidth - 16)
+      const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8)
+      setMenuStyle({
+        position: 'fixed',
+        top: openUp ? Math.max(8, rect.top - menuHeight - 4) : rect.bottom + 4,
+        left,
+        width,
+        zIndex: 80,
+        backgroundColor: '#ffffff',
+        opacity: 1,
+        isolation: 'isolate',
+      })
+    }
+    placeMenu()
+    window.addEventListener('resize', placeMenu)
+    window.addEventListener('scroll', placeMenu, true)
+    return () => {
+      window.removeEventListener('resize', placeMenu)
+      window.removeEventListener('scroll', placeMenu, true)
+    }
+  }, [showSuggestions, value, suggestions.length])
+
   useEffect(() => {
     if (!open) return
     function onPointerDown(event: MouseEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) {
-        setOpen(false)
-      }
+      const target = event.target as Node
+      if (rootRef.current?.contains(target)) return
+      if (document.getElementById(`${id}-suggestions`)?.contains(target)) return
+      setOpen(false)
     }
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') setOpen(false)
@@ -87,7 +124,7 @@ export function SkillMultiInput({
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [id, open])
 
   function commitSkills(skills: string[]) {
     if (disabled || atMax || skills.length === 0) return
@@ -108,26 +145,26 @@ export function SkillMultiInput({
     if (complete.length > 0) {
       commitSkills(complete)
       onChange(remainder)
-      setOpen(true)
+      setOpen(shouldShowSkillSuggestions(remainder))
       return
     }
     onChange(next)
-    if (!disabled && !atMax) setOpen(true)
+    setOpen(shouldShowSkillSuggestions(next))
   }
 
   function pickSuggestion(skill: string) {
     if (disabled || atMax) return
     commitSkills([skill])
-    // Keep the open panel so more skills can be selected from the same input.
     onChange('')
-    setOpen(true)
+    setOpen(false)
   }
 
   const canAddDraft = Boolean(value.trim()) && !disabled && !atMax
+  const helper = hint ?? `Start typing to see suggestions, or press ${addLabel} for a skill you type.`
 
   return (
-    <div ref={rootRef} className={className}>
-      <div className="flex flex-col gap-2 sm:flex-row">
+    <div ref={rootRef} className={cn('relative z-40', className)}>
+      <div ref={fieldRef} className="flex flex-col gap-2 sm:flex-row">
         <div className="relative min-w-0 flex-1">
           <TextInput
             id={id}
@@ -136,16 +173,13 @@ export function SkillMultiInput({
             disabled={disabled || atMax}
             className="pr-10 text-base"
             role="combobox"
-            aria-expanded={open}
+            aria-expanded={showSuggestions}
             aria-controls={`${id}-suggestions`}
             aria-autocomplete="list"
             aria-describedby={`${id}-hint`}
             autoComplete="off"
             onFocus={() => {
-              if (!disabled && !atMax) setOpen(true)
-            }}
-            onClick={() => {
-              if (!disabled && !atMax) setOpen(true)
+              setOpen(shouldShowSkillSuggestions(value))
             }}
             onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={(event) => {
@@ -157,10 +191,11 @@ export function SkillMultiInput({
                 }
                 commitDraft(value)
               }
-              if (event.key === 'ArrowDown') {
+              if (event.key === 'ArrowDown' && shouldShowSkillSuggestions(value)) {
                 event.preventDefault()
                 setOpen(true)
               }
+              if (event.key === 'Escape') setOpen(false)
             }}
             onBlur={() => {
               if (value.includes(',') || value.includes(';')) {
@@ -171,29 +206,30 @@ export function SkillMultiInput({
           <button
             type="button"
             tabIndex={-1}
-            disabled={disabled || atMax || suggestions.length === 0}
-            aria-label={open ? 'Hide skill suggestions' : 'Show skill suggestions'}
+            disabled={disabled || atMax || !shouldShowSkillSuggestions(value) || suggestions.length === 0}
+            aria-label={showSuggestions ? 'Hide skill suggestions' : 'Show skill suggestions'}
             className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-slate-500 hover:text-navy-950 disabled:opacity-40"
             onMouseDown={(event) => {
-              // Keep focus in the input; only toggle the panel.
               event.preventDefault()
-              if (disabled || atMax) return
+              if (disabled || atMax || !shouldShowSkillSuggestions(value)) return
               setOpen((current) => !current)
             }}
           >
             <ChevronDown className={cn('h-4 w-4 transition', open && 'rotate-180')} />
           </button>
 
-          {open && !disabled && !atMax ? (
+          {showSuggestions
+            ? createPortal(
             <div
               id={`${id}-suggestions`}
               role="listbox"
               aria-multiselectable="true"
               aria-label="Skill suggestions"
               className={cn(
-                'absolute z-20 mt-1 w-full overflow-auto border border-slate-200 bg-white shadow-lg',
+                'overflow-auto border border-slate-200 bg-white shadow-[0_18px_40px_-18px_rgba(16,28,53,0.45)] ring-1 ring-black/5',
                 compact ? 'max-h-48 rounded-lg py-0.5' : 'max-h-56 rounded-xl py-1',
               )}
+              style={{ ...menuStyle, backgroundColor: '#ffffff', opacity: 1 }}
             >
               {suggestions.length === 0 ? (
                 <p className={cn('text-slate-500', compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm')}>
@@ -234,18 +270,20 @@ export function SkillMultiInput({
                   </p>
                 )
               ) : null}
-            </div>
-          ) : null}
+            </div>,
+            document.body,
+          )
+            : null}
         </div>
         <Button type="button" variant="outline" onClick={() => commitDraft(value)} disabled={!canAddDraft}>
           <Plus className="h-4 w-4" />
           {addLabel}
         </Button>
       </div>
-      {hint || typeof max === 'number' ? (
+      {helper || typeof max === 'number' ? (
         <p id={`${id}-hint`} className="mt-1.5 text-xs text-slate-500">
-          {hint}
-          {typeof max === 'number' ? `${hint ? ' ' : ''}Up to ${max}.` : ''}
+          {helper}
+          {typeof max === 'number' ? `${helper ? ' ' : ''}Up to ${max}.` : ''}
         </p>
       ) : (
         <span id={`${id}-hint`} className="sr-only">

@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import { InterviewAppFeedback } from '../interview/InterviewAppFeedback.tsx'
 import { CandidateFeedbackAction } from './CandidateFeedbackAction.tsx'
 import { CandidateReviewAction } from './CandidateReviewAction.tsx'
 import { Button } from '../ui/Button.tsx'
@@ -8,7 +9,10 @@ import { formatBookingTime, formatCivilDateWithYear, isoDateInZone } from '../..
 import {
   canJoinInterview,
   canViewInterview,
+  candidateInterviewFinished,
+  candidateReviewStatus,
   interviewStatusLabel,
+  isCandidateUpcomingInterview,
   type CandidateInterview,
 } from '../../services/interviewSessions.ts'
 
@@ -24,7 +28,9 @@ export function InterviewSummaryCard({
   const joinable = canJoinInterview(interview, interview.session)
   const viewable = canViewInterview(interview, interview.session)
   const status = interviewStatusLabel(interview.status)
-  const upcoming = interview.status === 'confirmed' || interview.status === 'in_progress'
+  const finished = candidateInterviewFinished(interview)
+  const upcoming = isCandidateUpcomingInterview(interview, interview.session)
+  const reviewStatus = candidateReviewStatus(interview)
   const dateLabel = formatCivilDateWithYear(isoDateInZone(new Date(interview.startsAtUtc), zone))
 
   function openDetails() {
@@ -54,15 +60,17 @@ export function InterviewSummaryCard({
               <Badge
                 tone={
                   interview.status === 'confirmed' || interview.status === 'in_progress'
-                    ? 'blue'
-                    : interview.status === 'completed'
+                    ? finished
                       ? 'green'
+                      : 'blue'
+                    : interview.status === 'completed' || finished
+                    ? 'green'
                       : interview.status === 'rescheduled'
                         ? 'violet'
                         : 'slate'
                 }
               >
-                {status}
+                {finished && interview.status !== 'completed' ? 'Interview Completed' : status}
               </Badge>
             </div>
             <p className="mt-1 text-sm text-slate-600">
@@ -110,16 +118,24 @@ export function InterviewSummaryCard({
           ) : null}
           <CandidateFeedbackAction
             bookingId={interview.id}
-            status={interview.status}
+            status={reviewStatus}
             hasFeedback={interview.hasFeedback}
           />
           <CandidateReviewAction
             bookingId={interview.id}
-            status={interview.status}
+            status={reviewStatus}
             hasReview={interview.hasReview}
           />
         </div>
       </div>
+      {finished && interview.session ? (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <InterviewAppFeedback sessionId={interview.session.id} />
+        </div>
+      ) : null}
     </Card>
   )
 }

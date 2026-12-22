@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { cn } from '../../lib/cn.ts'
 import { Card, ErrorState, Skeleton, Toggle } from '../ui/primitives.tsx'
 import {
   NotificationError,
@@ -27,7 +28,7 @@ const OPTIONS: Array<{
   },
 ]
 
-export function NotificationPreferencesCard() {
+export function NotificationPreferencesCard({ className }: { className?: string }) {
   const [prefs, setPrefs] = useState<CandidateNotificationPreferences | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState<string | null>(null)
@@ -76,7 +77,7 @@ export function NotificationPreferencesCard() {
   }
 
   return (
-    <Card className="mt-8 p-6">
+    <Card className={cn('mt-8 p-6', className)}>
       <h2 id="notifications" className="font-semibold text-navy-950">Notification Preferences</h2>
       <p className="mt-1 text-sm text-slate-600">
         Booking confirmations, cancellations, and schedule changes are always sent. You can turn optional reminders and

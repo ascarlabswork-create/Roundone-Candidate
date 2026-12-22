@@ -30,6 +30,8 @@ export type CreateBookingInput = {
   endsAtUtc?: string
   interviewerProfileId?: string
   durationMin?: number
+  /** Find/matching skills used for this booking. */
+  matchSkills?: string[]
 }
 
 export type CandidateBooking = {

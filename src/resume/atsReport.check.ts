@@ -1,7 +1,7 @@
-import { improveResumeLocally } from './atsAiImprove.ts'
+import { improveResumeDocLocally } from './atsAiImprove.ts'
 import { buildAtsFullReport } from './atsReport.ts'
-import { formatResumeWithTemplate } from './atsTemplates.ts'
 import { computeJobFitScore } from './atsCheck.ts'
+import { resumeDocToPlainText } from './resumeDoc.ts'
 
 function expect(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
@@ -48,15 +48,20 @@ expect(
   'fit uses JD-weighted formula',
 )
 
-const improved = formatResumeWithTemplate(resume, 'classic', {
-  missingJobSkills: ['SAP UI5'],
-  matchedJobSkills: ['AWS', 'Docker'],
-  jobDescription: 'Must have SAP UI5 Development, AWS, Docker.',
-})
+const improved = resumeDocToPlainText(
+  improveResumeDocLocally({
+    resumeText: resume,
+    templateId: 'classic',
+    matchedSkills: ['AWS', 'Docker'],
+    missingSkills: ['SAP UI5'],
+    jobDescription: 'Must have SAP UI5 Development, AWS, Docker and Kubernetes for cloud migrations.',
+  }),
+)
 expect(/SKILLS/i.test(improved), 'skills heading present')
-expect(/SAP UI5/i.test(improved), 'missing JD skill listed')
-expect(/Targeting|Target keywords|Gap/i.test(improved), 'JD-tailored framing present')
+expect(!/SAP UI5/i.test(improved), 'missing JD skill is not invented on the resume')
+expect(!/Targeting|Target keywords|Gap/i.test(improved), 'no coaching meta inside the resume')
 expect(/SUMMARY/i.test(improved), 'summary heading present')
+expect(/DevOps Engineer, Acme/i.test(improved), 'role and company kept together')
 
 const flat =
   'Viraj Sharma DevOps Engineer Mumbai +91 98765 43210 viraj@email.com linkedin.com/in/viraj Professional Summary DevOps Engineer with 5+ years of experience building CI/CD pipelines on AWS. Skills AWS Docker Kubernetes Jenkins Terraform CloudFormation Linux Python Experience Built Jenkins pipelines reducing deploy time by 40%. Migrated workloads to Kubernetes (EKS). Automated infra with Terraform and CloudFormation. Education B.Tech Computer Science 2018'
@@ -69,29 +74,20 @@ expect((flatReport.jdMatch?.score ?? 100) < 40, 'DevOps vs SAP UI5 coverage low'
 expect((flatReport.fitScore ?? 100) < 40, 'DevOps vs SAP UI5 fit score low')
 expect((flatReport.jdMatch?.missingSkills.length ?? 0) >= 2, 'SAP skills flagged missing')
 expect(flatReport.issues.some((issue) => issue.id === 'jd-fit'), 'jd-fit issue raised')
-const flatImproved = formatResumeWithTemplate(flat, 'classic', {
-  missingJobSkills: flatReport.jdMatch?.missingSkills.slice(0, 6) ?? [],
-  matchedJobSkills: flatReport.jdMatch?.matchedSkills.slice(0, 6) ?? [],
-  jobDescription: 'SAP UI5 Development with SAP Fiori and ABAP.',
-  suggestions: flatReport.suggestions.slice(0, 4),
-})
-expect(/Viraj/i.test(flatImproved), 'name recovered from flat text')
-expect(/SKILLS/i.test(flatImproved), 'flat template has skills')
-expect(/Jenkins|Kubernetes|AWS/i.test(flatImproved), 'devops skills preserved')
-expect(/SAP/i.test(flatImproved), 'JD gaps listed in tailored draft')
-expect(/NEXT STEPS FOR THIS JD/i.test(flatImproved), 'next steps included')
-
-const aiLocal = improveResumeLocally({
+const aiLocal = improveResumeDocLocally({
   resumeText: flat,
-  jobDescription: 'Requirements: SAP UI5 Development, SAP Fiori, ABAP.',
+  jobDescription: 'Requirements: SAP UI5 Development, SAP Fiori, ABAP, plus JavaScript for enterprise apps.',
   templateId: 'classic',
   matchedSkills: flatReport.jdMatch?.matchedSkills ?? [],
   missingSkills: flatReport.jdMatch?.missingSkills ?? [],
   suggestions: flatReport.suggestions.slice(0, 3),
 })
-expect(/SUMMARY/i.test(aiLocal.text), 'AI local improve has summary')
-expect(/EXPERIENCE/i.test(aiLocal.text), 'AI local improve has experience')
-expect(!/Gap vs this JD/i.test(aiLocal.text.split('COACHING NOTES')[0] ?? ''), 'resume body stays clean')
+const aiLocalText = resumeDocToPlainText(aiLocal)
+expect(/Viraj/i.test(aiLocalText), 'name recovered from flat text')
+expect(/Jenkins|Kubernetes|AWS/i.test(aiLocalText), 'devops skills preserved')
+expect(/SUMMARY/i.test(aiLocalText), 'local improve has summary')
+expect(/EXPERIENCE/i.test(aiLocalText), 'local improve has experience')
+expect(!/SAP/i.test(aiLocalText), 'resume body stays honest')
 expect(aiLocal.coachingNotes.some((note) => /SAP/i.test(note)), 'coaching notes keep SAP gaps')
 
 console.log('atsReport.check.ts passed')

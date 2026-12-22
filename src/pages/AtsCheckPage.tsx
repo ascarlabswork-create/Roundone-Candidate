@@ -20,7 +20,8 @@ import { ATS_AI_IMPROVE_COST, canSpendAiCredits, getAiCredits, refundAiCredits, 
 import { requestAtsAiImprove } from '../resume/atsAiImprove.ts'
 import { atsGradeLabel } from '../resume/atsCheck.ts'
 import { buildAtsFullReport, type AtsFullReport, type AtsIssue } from '../resume/atsReport.ts'
-import { formatResumeWithTemplate, type AtsTemplateId } from '../resume/atsTemplates.ts'
+import type { AtsTemplateId } from '../resume/atsTemplates.ts'
+import { isEncodedResumeDoc } from '../resume/resumeDoc.ts'
 import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
 import { loadAtsStudioPayload, saveAtsStudioPayload } from '../resume/atsStudioStore.ts'
 import { getCandidateResume, upsertCandidateResume } from '../services/candidateResumes.ts'
@@ -75,24 +76,6 @@ export function AtsCheckPage() {
   const progressTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const jdDebounce = useRef<ReturnType<typeof setTimeout> | null>(null)
   const analysisToken = useRef(0)
-
-  const templateText = useMemo(() => {
-    if (!resumeText.trim()) return ''
-    return formatResumeWithTemplate(resumeText, templateId, {
-      missingJobSkills: report?.jdMatch?.missingSkills?.slice(0, 8) ?? [],
-      matchedJobSkills: report?.jdMatch?.matchedSkills?.slice(0, 8) ?? [],
-      jobDescription: report?.jdMatch ? jobText : '',
-      suggestions: report?.suggestions?.slice(0, 6) ?? [],
-    })
-  }, [
-    resumeText,
-    templateId,
-    jobText,
-    report?.jdMatch,
-    report?.jdMatch?.missingSkills,
-    report?.jdMatch?.matchedSkills,
-    report?.suggestions,
-  ])
 
   const headlineScore = report?.fitScore ?? report?.readiness.score ?? 0
   const headlineGrade = report?.fitGrade ?? report?.readiness.grade ?? 'needs_work'
@@ -292,7 +275,8 @@ export function AtsCheckPage() {
       setError('Run a score check first, then open Resume Studio.')
       return
     }
-    const draft = (draftOverride || aiDraft || templateText || resumeText).slice(0, RESUME_TEXT_MAX)
+    const structured = [draftOverride, aiDraft].find((item) => isEncodedResumeDoc(item))
+    const draft = (structured || resumeText).slice(0, RESUME_TEXT_MAX)
     saveAtsStudioPayload({
       resumeText,
       jobText,
@@ -630,8 +614,8 @@ export function AtsCheckPage() {
                     {report.jdMatch ? 'Browse templates & edit for this JD' : 'Browse templates & edit by section'}
                   </h2>
                   <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">
-                    Open a full page to pick Classic / Compact / Impact layouts, edit Name · Summary · Skills · Experience · Education
-                    one section at a time, preview a real resume, then copy, download, or print.
+                    Your resume is split into editable fields — contact, summary, grouped skills, each role with title, company and
+                    dates, education and certifications. Pick an ATS-safe template, fix flagged issues, then download PDF or Word.
                   </p>
                   <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
                     <Button type="button" onClick={() => openStudio()} className="ats-cta-glow">

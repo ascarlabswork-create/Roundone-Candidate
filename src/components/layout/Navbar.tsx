@@ -1,5 +1,5 @@
-import { LogOut, Menu, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Bell, HelpCircle, LogOut, Menu, Settings, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { cn } from '../../lib/cn.ts'
 import { useBodyScrollLock } from '../../lib/bodyScrollLock.ts'
@@ -182,9 +182,20 @@ export function Navbar() {
 function AccountMenu({ compact = false }: { compact?: boolean }) {
   const { account, signOut } = useSession()
   const name = account?.profile.full_name || 'Profile'
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onPointerDown(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
 
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-1">
       <Link
         to="/candidate/profile"
         className="inline-flex min-w-0 items-center gap-2 rounded-xl px-1.5 py-1 hover:bg-black/[0.04]"
@@ -200,14 +211,56 @@ function AccountMenu({ compact = false }: { compact?: boolean }) {
           {name}
         </span>
       </Link>
-      <button
-        type="button"
-        onClick={() => void signOut()}
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-black/[0.04] hover:text-navy-950"
-      >
-        <LogOut className="h-4 w-4" aria-hidden />
-        Logout
-      </button>
+      <div className="relative" ref={rootRef}>
+        <button
+          type="button"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-600 hover:bg-black/[0.04] hover:text-navy-950"
+          aria-label="Account menu"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span className="text-lg leading-none">⋯</span>
+        </button>
+        {open ? (
+          <div className="absolute right-0 z-50 mt-1 w-48 rounded-2xl border border-black/[0.08] bg-white py-1.5 shadow-[0_12px_32px_-16px_rgba(12,18,32,0.45)]">
+            <Link
+              to="/candidate/feedback"
+              className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-navy-950 hover:bg-slate-50"
+              onClick={() => setOpen(false)}
+            >
+              <HelpCircle className="h-4 w-4 text-slate-500" aria-hidden />
+              Feedback
+            </Link>
+            <Link
+              to="/candidate/notifications"
+              className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-navy-950 hover:bg-slate-50"
+              onClick={() => setOpen(false)}
+            >
+              <Bell className="h-4 w-4 text-slate-500" aria-hidden />
+              Notifications
+            </Link>
+            <Link
+              to="/candidate/settings"
+              className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-navy-950 hover:bg-slate-50"
+              onClick={() => setOpen(false)}
+            >
+              <Settings className="h-4 w-4 text-slate-500" aria-hidden />
+              Settings
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                void signOut()
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-navy-950 hover:bg-slate-50"
+            >
+              <LogOut className="h-4 w-4 text-slate-500" aria-hidden />
+              Logout
+            </button>
+          </div>
+        ) : null}
+      </div>
     </div>
   )
 }

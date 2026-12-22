@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   FileSearch,
   Home,
+  Settings,
   Sparkles,
   UserRound,
   type LucideIcon,
@@ -33,4 +34,5 @@ export const signedInLinks: AppNavLink[] = [
   { to: '/candidate/interviews', label: 'My interviews', icon: CalendarDays },
   { to: '/candidate/notifications', label: 'Notifications', icon: Bell },
   { to: '/candidate/profile', label: 'Profile', icon: UserRound },
+  { to: '/candidate/settings', label: 'Settings', icon: Settings },
 ]

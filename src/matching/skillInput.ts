@@ -1,3 +1,8 @@
+/** Skill suggestions open only after the user has started typing. */
+export function shouldShowSkillSuggestions(draft: string) {
+  return draft.trim().length > 0
+}
+
 /** Split typed skill drafts on commas, semicolons, or newlines. */
 export function parseSkillDraft(raw: string): string[] {
   return raw

@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase.ts'
 import { isUuid } from '../lib/uuid.ts'
+import { uniqueCandidateSkillWording } from '../matching/skills.ts'
 import {
   BookingError,
   mapBookingError,
@@ -9,6 +10,7 @@ import {
   type CreateBookingInput,
 } from './bookingModel.ts'
 import { toUtcIso } from './bookableSlots.ts'
+import { updateCandidatePreferences } from './candidateProfile.ts'
 import { getPublicInterviewer, getPublicInterviewerService } from './interviewerPublic.ts'
 
 export type { CandidateBooking, CreateBookingInput } from './bookingModel.ts'
@@ -42,6 +44,33 @@ async function requireAuthenticatedUser() {
   return data.user
 }
 
+async function persistBookingMatchSkills(bookingId: string, skills: string[]) {
+  if (skills.length === 0) return
+  try {
+    await updateCandidatePreferences({ skills })
+  } catch (error) {
+    console.error('saving booking match skills to preferences failed', error)
+  }
+  const { error } = await supabase.rpc('set_booking_match_skills', {
+    p_booking_id: bookingId,
+    p_skills: skills,
+  })
+  if (error) {
+    console.error('set_booking_match_skills failed', error)
+  }
+}
+
+export async function refreshOpenBookingMatchSkills(skills: string[]) {
+  const next = uniqueCandidateSkillWording(skills)
+  if (next.length === 0) return
+  const { error } = await supabase.rpc('refresh_open_booking_match_skills', {
+    p_skills: next,
+  })
+  if (error) {
+    console.error('refresh_open_booking_match_skills failed', error)
+  }
+}
+
 export async function createBooking(input: CreateBookingInput): Promise<CandidateBooking> {
   await requireAuthenticatedUser()
   const validation = validateCreateBookingInput(input)
@@ -52,6 +81,15 @@ export async function createBooking(input: CreateBookingInput): Promise<Candidat
 
   const serviceId = input.serviceId?.trim() || ''
   const interviewerProfileId = input.interviewerProfileId?.trim() || ''
+  const matchSkills = uniqueCandidateSkillWording(input.matchSkills ?? [])
+
+  if (matchSkills.length > 0) {
+    try {
+      await updateCandidatePreferences({ skills: matchSkills })
+    } catch (error) {
+      console.error('saving Find skills before booking failed', error)
+    }
+  }
 
   const { data, error } = serviceId
     ? await supabase.rpc('create_booking', {
@@ -75,6 +113,7 @@ export async function createBooking(input: CreateBookingInput): Promise<Candidat
   if (!booking) {
     throw new BookingError('rpc', 'Unable to create your booking. Please try again.')
   }
+  await persistBookingMatchSkills(booking.id, matchSkills)
   return booking
 }
 

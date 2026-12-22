@@ -8,13 +8,17 @@ import { Button } from '../components/ui/Button.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import { Chip, EmptyState, FieldLabel, Skeleton, TextArea, TextInput } from '../components/ui/primitives.tsx'
 import { skillsFromJobDescription } from '../jobMatch/extractJobSkills.ts'
+import { suggestSkillsFromJobLines } from '../jobMatch/suggestJobSkills.ts'
+import { SAVED_JOB_FIND_PARAM, shouldAutoFindSavedJobInterviewers } from '../jobMatch/savedJobFind.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { evaluateAtsReadiness, evaluateJdMatch, type AtsReadinessResult, type JdMatchResult } from '../resume/atsCheck.ts'
 import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
 import {
   analyzeJobText,
   analyzeJobUrl,
+  inferJobSkills,
   JobAnalysisError,
+  type JobSkillInference,
   UNREADABLE_JOB_MESSAGE,
   type JobAnalysis,
 } from '../services/jobAnalysis.ts'
@@ -68,6 +72,8 @@ export function JobMatchPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const targetId = params.get('target')
+  const findParam = params.get(SAVED_JOB_FIND_PARAM)
+  const autoFindSavedJob = shouldAutoFindSavedJobInterviewers({ targetId, findParam })
   const [url, setUrl] = useState('')
   const [jobId, setJobId] = useState('')
   const [paste, setPaste] = useState('')
@@ -76,6 +82,9 @@ export function JobMatchPage() {
   const [analyzeError, setAnalyzeError] = useState('')
   const [review, setReview] = useState<ReviewDraft | null>(null)
   const [skillsEdited, setSkillsEdited] = useState(false)
+  const [inferringSkills, setInferringSkills] = useState(false)
+  const [inference, setInference] = useState<JobSkillInference | null>(null)
+  const inferenceRun = useRef(0)
   const [savedId, setSavedId] = useState<string | null>(targetId)
   const [finding, setFinding] = useState(false)
   const [findError, setFindError] = useState('')
@@ -92,7 +101,11 @@ export function JobMatchPage() {
   const [resumeCheckKey, setResumeCheckKey] = useState(0)
   const resumeInputRef = useRef<HTMLInputElement | null>(null)
   const resumeResultsRef = useRef<HTMLDivElement | null>(null)
+  const jdSkillSuggestions = review ? suggestSkillsFromJobLines(review.description, review.jobTitle) : []
   const resumePasteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const autoFindKey = useRef<string | null>(null)
+  const autoFindScrolled = useRef(false)
+  const resultsRef = useRef<HTMLElement | null>(null)
 
   function applyResumeChecks(text: string, draft: ReviewDraft) {
     const clipped = text.trim().slice(0, RESUME_TEXT_MAX)
@@ -102,7 +115,9 @@ export function JobMatchPage() {
       setJdMatch(null)
       return false
     }
-    const jobSkills = skillsFromJobDescription(draft.description, draft.jobTitle, draft.skills)
+    const jobSkills = inference
+      ? draft.skills
+      : skillsFromJobDescription(draft.description, draft.jobTitle, draft.skills)
     setAtsResult(evaluateAtsReadiness(clipped))
     setJdMatch(evaluateJdMatch(clipped, draft.description, draft.jobTitle, jobSkills))
     setResumeCheckKey((value) => value + 1)
@@ -113,6 +128,29 @@ export function JobMatchPage() {
     return true
   }
 
+  /** When a job names no skills, infer them from its title and responsibilities. */
+  async function fillInferredSkills(draft: ReviewDraft) {
+    const run = inferenceRun.current + 1
+    inferenceRun.current = run
+    setInference(null)
+    if (draft.skills.length > 0) return
+    if (!draft.description.trim() && !draft.jobTitle.trim()) return
+    setInferringSkills(true)
+    try {
+      const result = await inferJobSkills(draft.description, draft.jobTitle)
+      if (inferenceRun.current !== run || result.skills.length === 0) return
+      setReview((current) => {
+        if (!current || current.skills.length > 0) return current
+        if (current.description !== draft.description || current.jobTitle !== draft.jobTitle) return current
+        return { ...current, skills: dedupeSkills(result.skills.map((item) => item.skill)) }
+      })
+      setInference(result)
+      setMatches(null)
+    } finally {
+      if (inferenceRun.current === run) setInferringSkills(false)
+    }
+  }
+
   useEffect(() => {
     if (!targetId) return
     let cancelled = false
@@ -120,7 +158,9 @@ export function JobMatchPage() {
     getJobTarget(targetId)
       .then((target) => {
         if (cancelled || !target) return
-        setReview(draftFromTarget(target))
+        const draft = draftFromTarget(target)
+        setReview(draft)
+        void fillInferredSkills(draft)
         setSavedId(target.id)
         setSkillsEdited(false)
         if (target.sourceUrl) setUrl(target.sourceUrl)
@@ -183,6 +223,7 @@ export function JobMatchPage() {
             }
           : next
       setReview(merged)
+      void fillInferredSkills(merged)
       setSkillsEdited(false)
       if (merged.jobId) setJobId(merged.jobId)
       setShowPaste(false)
@@ -209,6 +250,7 @@ export function JobMatchPage() {
       const analysis = await analyzeJobText(paste, jobId)
       const next = draftFromAnalysis(analysis, jobId)
       setReview(next)
+      void fillInferredSkills(next)
       setSkillsEdited(false)
       if (next.jobId) setJobId(next.jobId)
       try {
@@ -230,6 +272,7 @@ export function JobMatchPage() {
     setReview(next)
     setSkillsEdited(false)
     setMatches(null)
+    void fillInferredSkills(next)
     if (resumeText.trim()) applyResumeChecks(resumeText, next)
   }
 
@@ -270,9 +313,15 @@ export function JobMatchPage() {
   }, [])
 
   function addSkills(values: string[]) {
-    if (!review || values.length === 0) return
-    const next = dedupeSkills([...review.skills, ...values])
-    setReview({ ...review, skills: next, skillDraft: '' })
+    if (values.length === 0) return
+    setReview((current) => {
+      if (!current) return current
+      return {
+        ...current,
+        skills: dedupeSkills([...current.skills, ...values]),
+        skillDraft: '',
+      }
+    })
     setSkillsEdited(true)
     setMatches(null)
   }
@@ -287,12 +336,12 @@ export function JobMatchPage() {
   async function loadMatches(nextPage: number, nextSearch: string) {
     if (!review) return
     const enriched = skillsFromJobDescription(review.description, review.jobTitle, review.skills)
-    const skills = skillsEdited ? review.skills : enriched
+    const skills = skillsEdited || inference ? review.skills : enriched
     if (skills.length === 0) {
       setFindError("We couldn't identify interview skills from this posting. Add the required skills manually to continue.")
       return
     }
-    if (!skillsEdited && enriched.length !== review.skills.length) {
+    if (!skillsEdited && !inference && enriched.length !== review.skills.length) {
       setReview({ ...review, skills: enriched })
     }
     setFinding(true)
@@ -314,6 +363,24 @@ export function JobMatchPage() {
       setFinding(false)
     }
   }
+
+  useEffect(() => {
+    if (!autoFindSavedJob || loadingTarget || !review || !targetId) return
+    const key = `${targetId}:${review.skills.join('|')}`
+    if (autoFindKey.current === key) return
+    autoFindKey.current = key
+    void loadMatches(1, '')
+    // loadMatches is recreated each render; the autoFindKey guard keeps this search once per saved job.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFindSavedJob, loadingTarget, review, targetId])
+
+  useEffect(() => {
+    if (!autoFindSavedJob || finding || !matches || autoFindScrolled.current) return
+    autoFindScrolled.current = true
+    window.requestAnimationFrame(() => {
+      resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }, [autoFindSavedJob, finding, matches])
 
   const totalPages = matches ? Math.max(1, Math.ceil(matches.total / matches.pageSize)) : 1
 
@@ -491,34 +558,96 @@ export function JobMatchPage() {
                 <p className="text-xs font-semibold uppercase tracking-wide text-indigo-800">Required interview skills</p>
                 <p className="mt-1 text-sm text-slate-600">Matched against interviewer profiles — add or remove before finding people.</p>
               </div>
-              <Button type="button" size="sm" variant="outline" onClick={refreshSkillsFromDescription}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={inferringSkills}
+                onClick={refreshSkillsFromDescription}
+              >
                 <span className="inline-flex items-center gap-2">
-                  <RefreshCw className="h-4 w-4" aria-hidden />
+                  {inferringSkills ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" aria-hidden />
+                  )}
                   Refresh from JD
                 </span>
               </Button>
             </div>
-            {review.skills.length === 0 ? (
-              <p className="mt-3 text-sm text-amber-900">
-                No skills detected yet. Edit the description, click <strong>Refresh from JD</strong>, or add skills below.
+            {review.skills.length === 0 && inferringSkills ? (
+              <p className="mt-3 inline-flex items-center gap-2 text-sm text-indigo-900">
+                <Sparkles className="h-4 w-4 animate-pulse" aria-hidden />
+                This posting doesn’t list skills by name — reading the title and every responsibility to work them out…
               </p>
+            ) : review.skills.length === 0 ? (
+              jdSkillSuggestions.length > 0 ? (
+                <div className="mt-3">
+                  <p className="text-sm text-amber-900">
+                    No required skills were named. These suggestions come from reading the job description line by line.
+                    Add the ones that fit this interview.
+                  </p>
+                  <div className="job-match-skill-stagger mt-3 flex flex-wrap gap-2">
+                    {jdSkillSuggestions.map((skill) => (
+                      <Chip key={skill} onClick={() => addSkills([skill])}>
+                        + {skill}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-amber-900">
+                  No skills detected yet. This description does not name interview skills. Edit it, click{' '}
+                  <strong>Refresh from JD</strong>, or add skills below.
+                </p>
+              )
             ) : (
-              <div className="job-match-skill-stagger mt-3 flex flex-wrap gap-2">
-                {review.skills.map((skill) => (
-                  <Chip key={skill} active onClick={() => removeSkill(skill)}>
-                    {skill} ×
-                  </Chip>
-                ))}
-              </div>
+              <>
+                {inference ? (
+                  <p className="mt-3 flex items-start gap-2 text-sm text-indigo-900">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                    <span>
+                      This posting doesn’t name skills, so{' '}
+                      {inference.source === 'ai' ? 'AI analysed' : 'we analysed'} the job title and responsibilities to
+                      infer them. Hover a skill to see the line it comes from, and remove any that don’t fit.
+                    </span>
+                  </p>
+                ) : null}
+                <div className="job-match-skill-stagger mt-3 flex flex-wrap gap-2">
+                  {review.skills.map((skill) => {
+                    const evidence = inference?.skills.find((item) => item.skill.toLowerCase() === skill.toLowerCase())
+                      ?.evidence
+                    return (
+                      <Chip
+                        key={skill}
+                        active
+                        title={evidence ? `From the job: “${evidence}”` : undefined}
+                        onClick={() => removeSkill(skill)}
+                      >
+                        {skill} ×
+                      </Chip>
+                    )
+                  })}
+                </div>
+              </>
             )}
-            <Motion className="mt-4">
+            <Motion className="relative z-40 mt-4 overflow-visible">
               <SkillMultiInput
                 id="job-match-skills"
                 value={review.skillDraft}
-                onChange={(draft) => setReview({ ...review, skillDraft: draft })}
+                onChange={(draft) =>
+                  setReview((current) => (current ? { ...current, skillDraft: draft } : current))
+                }
                 selected={review.skills}
                 onAdd={addSkills}
-                placeholder="TypeScript, Machine Learning, System Design…"
+                options={review.skills.length === 0 ? jdSkillSuggestions : undefined}
+                placeholder={
+                  review.skills.length === 0
+                    ? jdSkillSuggestions.length > 0
+                      ? 'Type a suggested skill, or add your own'
+                      : 'Add a skill named in this job'
+                    : 'TypeScript, Machine Learning, System Design…'
+                }
                 addLabel="Add skill"
               />
             </Motion>
@@ -615,8 +744,16 @@ export function JobMatchPage() {
         </Motion>
       ) : null}
 
-      {matches ? (
+      {autoFindSavedJob && finding && !matches ? (
         <section className="job-match-fade-up mx-auto mt-10 max-w-6xl px-4 sm:px-6">
+          <h2 className="text-xl font-semibold text-navy-950">Finding interviewers for this job</h2>
+          <p className="mt-1 text-sm text-slate-600">Searching listed interviewers by skill overlap with this posting.</p>
+          <Skeleton className="mt-6 h-40" />
+        </section>
+      ) : null}
+
+      {matches ? (
+        <section ref={resultsRef} id="job-match-results" className="job-match-fade-up mx-auto mt-10 max-w-6xl px-4 sm:px-6">
           <Motion className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 className="text-xl font-semibold text-navy-950">Interviewers for this job</h2>

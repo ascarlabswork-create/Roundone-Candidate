@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { InterviewSummaryCard } from '../components/interviews/InterviewSummaryCard.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Card, EmptyState, ErrorState, PageHeader, Skeleton } from '../components/ui/primitives.tsx'
@@ -43,9 +43,15 @@ function emptyCopy(tab: InterviewTab) {
   }
 }
 
+function tabFromSearch(value: string | null): InterviewTab {
+  if (value === 'all' || value === 'completed' || value === 'cancelled' || value === 'upcoming') return value
+  return 'upcoming'
+}
+
 export function InterviewsPage() {
   const navigate = useNavigate()
-  const [tab, setTab] = useState<InterviewTab>('upcoming')
+  const [params, setParams] = useSearchParams()
+  const [tab, setTab] = useState<InterviewTab>(() => tabFromSearch(params.get('tab')))
   const [retryNonce, setRetryNonce] = useState(0)
   const state = useAsync(() => getCandidateInterviewSessions(), [retryNonce])
 
@@ -108,7 +114,10 @@ export function InterviewsPage() {
           <button
             key={item.id}
             type="button"
-            onClick={() => setTab(item.id)}
+            onClick={() => {
+              setTab(item.id)
+              setParams(item.id === 'upcoming' ? {} : { tab: item.id }, { replace: true })
+            }}
             className={`rounded-full px-4 py-2 text-sm font-medium ${
               tab === item.id ? 'bg-navy-950 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200'
             }`}

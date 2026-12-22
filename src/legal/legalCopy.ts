@@ -33,7 +33,7 @@ export const privacySections: LegalSection[] = [
     blocks: [
       {
         type: 'p',
-        text: `${PRODUCT_NAME} (RoundOne) is operated by ${COMPANY_LEGAL_NAME}. This draft describes personal data the candidate application can process today. It is not a final privacy notice. Company and legal review is required before launch, including under the Digital Personal Data Protection Act, 2023 and the phased commencement of the Digital Personal Data Protection Rules, 2025.`,
+        text: `${PRODUCT_NAME} is operated by ${COMPANY_LEGAL_NAME}. This draft describes personal data the candidate application can process today. It is not a final privacy notice. Company and legal review is required before launch, including under the Digital Personal Data Protection Act, 2023 and the phased commencement of the Digital Personal Data Protection Rules, 2025.`,
       },
     ],
   },
@@ -65,7 +65,7 @@ export const privacySections: LegalSection[] = [
           'Private notes you type during or after an interview. Only you can read your notes.',
           'Chat messages sent inside an interview, which the other participant can read.',
           'Interviewer feedback and your review of an interviewer, where those features are used.',
-          'Optional comments about the RoundOne interview experience. You can skip that form.',
+          'Optional comments about the jobround.ai interview experience. You can skip that form.',
         ],
       },
     ],

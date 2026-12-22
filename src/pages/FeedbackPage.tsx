@@ -6,7 +6,7 @@ import { useAsync } from '../lib/useAsync.ts'
 import { getCandidateProfile } from '../services/candidateProfile.ts'
 import { mapFeedbackError, getCandidateSafeFeedback } from '../services/candidateFeedback.ts'
 import { READINESS_LABELS, type CandidateSafeFeedback } from '../services/candidateFeedbackModel.ts'
-import { getCandidateInterviewByBooking, type CandidateInterview } from '../services/interviewSessions.ts'
+import { candidateReviewStatus, getCandidateInterviewByBooking, type CandidateInterview } from '../services/interviewSessions.ts'
 
 const SCORE_SCALE = 5
 
@@ -32,7 +32,7 @@ async function loadFeedbackPage(bookingId: string): Promise<FeedbackPageData> {
     console.error('loadFeedbackPage profile failed', error)
   }
 
-  if (interview.status !== 'completed') {
+  if (candidateReviewStatus(interview) !== 'completed') {
     return { interview, feedback: null, targetRole }
   }
 
@@ -70,7 +70,7 @@ export function FeedbackPage() {
   }
 
   const { interview, feedback, targetRole } = state.data
-  const completed = interview.status === 'completed'
+  const completed = candidateReviewStatus(interview) === 'completed'
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-4 py-10 sm:px-6">

@@ -152,7 +152,7 @@ export function BookingCallListener() {
           if (!pathRef.current.includes('/candidate/booking/confirmation')) {
             pushToast({
               title: 'Booking submitted',
-              message: 'Your request was sent. We’ll notify you when the interviewer responds.',
+              message: 'Your request was sent to the interviewer.',
               tone: 'info',
               href: '/candidate/interviews',
               actionLabel: 'My interviews',

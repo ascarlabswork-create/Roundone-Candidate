@@ -19,7 +19,7 @@ import {
   type RecommendLevel,
   type ReviewDimensionKey,
 } from '../services/candidateReviews.ts'
-import { getCandidateInterviewByBooking, type CandidateInterview } from '../services/interviewSessions.ts'
+import { candidateReviewStatus, getCandidateInterviewByBooking, type CandidateInterview } from '../services/interviewSessions.ts'
 import { useToast } from '../state/toast.tsx'
 
 type ReviewPageData = {
@@ -41,6 +41,17 @@ async function loadReviewPage(bookingId: string): Promise<ReviewPageData> {
     interview = await getCandidateInterviewByBooking(bookingId)
   } catch (error) {
     throw mapReviewError(error, 'load')
+  }
+
+  if (interview.status !== 'completed' && candidateReviewStatus(interview) === 'completed') {
+    for (let attempt = 0; attempt < 6 && interview.status !== 'completed'; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1500))
+      try {
+        interview = await getCandidateInterviewByBooking(bookingId)
+      } catch (error) {
+        throw mapReviewError(error, 'load')
+      }
+    }
   }
 
   if (interview.status !== 'completed') {
@@ -147,6 +158,7 @@ export function ReviewPage() {
   const interview = state.status === 'success' ? state.data.interview : null
   const existing = saved ?? (state.status === 'success' ? state.data.review : null)
   const completed = interview?.status === 'completed'
+  const waitingToComplete = Boolean(interview && !completed && candidateReviewStatus(interview) === 'completed')
   const canSubmit = Boolean(completed && !existing)
 
   return (
@@ -173,11 +185,22 @@ export function ReviewPage() {
 
       {interview && !completed ? (
         <Card className="p-6">
-          <h2 className="text-lg font-semibold text-navy-950">Review unavailable</h2>
-          <p className="mt-2 text-sm text-slate-600">You can review an interviewer after the interview is completed.</p>
-          <Link to="/candidate/interviews" className="mt-4 inline-block">
-            <Button variant="outline">Back to My Interviews</Button>
-          </Link>
+          <h2 className="text-lg font-semibold text-navy-950">
+            {waitingToComplete ? 'Opening your interviewer review' : 'Review unavailable'}
+          </h2>
+          <p className="mt-2 text-sm text-slate-600">
+            {waitingToComplete
+              ? 'This interview has ended. Review Interviewer opens as soon as the session is marked complete.'
+              : 'You can review an interviewer after the interview is completed.'}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {waitingToComplete ? (
+              <Button onClick={() => window.location.reload()}>Try again</Button>
+            ) : null}
+            <Link to="/candidate/interviews?tab=completed">
+              <Button variant="outline">Back to My Interviews</Button>
+            </Link>
+          </div>
         </Card>
       ) : null}
 

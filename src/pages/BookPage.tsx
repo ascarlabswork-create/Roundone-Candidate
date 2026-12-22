@@ -36,6 +36,7 @@ import {
 import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.ts'
 import { filterSlotsByPreferredRange } from '../services/bookableSlots.ts'
 import { useBookingDraft } from '../state/booking.tsx'
+import { useMatching } from '../state/matching.tsx'
 import { useSession } from '../state/session.tsx'
 import { useToast } from '../state/toast.tsx'
 
@@ -98,6 +99,7 @@ export function BookPage() {
   const { pushToast } = useToast()
   const location = useLocation()
   const { draft, updateDraft, resetDraft } = useBookingDraft()
+  const { preferences: matchingPreferences } = useMatching()
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
   const [staleMessage, setStaleMessage] = useState('')
@@ -341,6 +343,13 @@ export function BookPage() {
       return
     }
 
+    const matchSkills =
+      matchingPreferences?.skills?.length
+        ? matchingPreferences.skills
+        : preferenceState.status === 'success'
+          ? (preferenceState.data?.skills ?? [])
+          : []
+
     const input = {
       serviceId: draft.serviceId || null,
       startsAtUtc: draft.startsAtUtc,
@@ -348,6 +357,7 @@ export function BookPage() {
       endsAtUtc: draft.endsAtUtc,
       interviewerProfileId,
       durationMin,
+      matchSkills,
     }
 
     creatingRef.current = true
@@ -377,7 +387,7 @@ export function BookPage() {
       })
       pushToast({
         title: 'Booking submitted',
-        message: 'Request sent. You’ll get a popup when the interviewer accepts or rejects.',
+        message: 'Your request was sent to the interviewer.',
         tone: 'success',
         href: '/candidate/interviews',
         actionLabel: 'My interviews',

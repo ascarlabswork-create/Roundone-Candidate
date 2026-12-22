@@ -371,7 +371,7 @@ function headingSkills(text: string) {
   for (const line of lines) {
     const trimmed = line.trim()
     if (!trimmed) continue
-    if (/^(skills|required skills|requirements|qualifications|technologies|tech stack)\b/i.test(trimmed) && trimmed.length < 80) {
+    if (/^(skills|required skills|must have skills|technical skills|technologies|tech stack)\b/i.test(trimmed) && trimmed.length < 80) {
       capture = true
       const inline = trimmed.split(':').slice(1).join(':')
       if (inline.trim()) found.push(...splitSkillList(inline))

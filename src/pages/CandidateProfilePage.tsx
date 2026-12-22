@@ -8,15 +8,13 @@ import {
   Mail,
   Sparkles,
   Target,
-  Trash2,
   UserRound,
 } from 'lucide-react'
-import { accountDeletionConfirmed } from '../account/deletion.ts'
 import { NormalizationSuggestions } from '../components/matching/NormalizationSuggestions.tsx'
 import { SavedJobTargets } from '../components/profile/SavedJobTargets.tsx'
-import { NotificationPreferencesCard } from '../components/notifications/NotificationPreferencesCard.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Avatar } from '../components/ui/identity.tsx'
+import { RoleSuggestInput } from '../components/ui/RoleSuggestInput.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import {
   EmptyState,
@@ -29,8 +27,10 @@ import {
 } from '../components/ui/primitives.tsx'
 import {
   COMPANIES,
+  TARGET_ROLES,
   TIME_WINDOWS,
 } from '../data/catalogs.ts'
+import { profileTargetRoleFromStored, profileTargetRoleSaveValue } from '../lib/candidateTargetRole.ts'
 import { candidateDisplayTimezone, formatTimezoneLabel } from '../lib/candidateTimezone.ts'
 import { preferredDateRangeError } from '../lib/dates.ts'
 import { isUuid } from '../lib/uuid.ts'
@@ -46,7 +46,6 @@ import {
   updateCandidateProfile,
   updateCandidateSkills,
 } from '../services/candidateProfile.ts'
-import { deleteMyCandidateAccount, goToAccountDeletedLogin } from '../services/deleteCandidateAccount.ts'
 import { useSavedInterviewers } from '../state/saved.tsx'
 import { useSession } from '../state/session.tsx'
 import { useToast } from '../state/toast.tsx'
@@ -204,9 +203,6 @@ export function CandidateProfilePage() {
   const [editDraft, setEditDraft] = useState('')
   const [skillError, setSkillError] = useState<string | null>(null)
   const [skillBusy, setSkillBusy] = useState(false)
-  const [deletePhrase, setDeletePhrase] = useState('')
-  const [deleteError, setDeleteError] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -235,7 +231,7 @@ export function CandidateProfilePage() {
           timezone: snapshot.profile.timezone || 'Asia/Kolkata',
           headline: snapshot.candidate.headline ?? '',
           bio: snapshot.candidate.bio ?? '',
-          targetRole: snapshot.candidate.target_role ?? '',
+          targetRole: profileTargetRoleFromStored(snapshot.candidate.target_role),
           candidateLevel: snapshot.candidate.candidate_level ?? '',
           targetCompany: snapshot.candidate.target_company ?? '',
           interviewType: preferences.interview_type ?? '',
@@ -362,23 +358,25 @@ export function CandidateProfilePage() {
     setSaveError(null)
     setSaveSuccess(false)
     try {
-      await updateCandidateProfile({
-        fullName: form.fullName,
-        timezone: candidateDisplayTimezone(form.timezone),
-        headline: form.headline.trim() || null,
-        bio: form.bio.trim() || null,
-        targetRole: form.targetRole.trim() || null,
-        candidateLevel: form.candidateLevel.trim() || null,
-        targetCompany: form.targetCompany.trim() || null,
-      })
-      await updateCandidatePreferences({
-        interviewType: form.interviewType.trim() || null,
-        skills: form.skills,
-        preferredDate: form.preferredDate || null,
-        preferredDateEnd: form.preferredDateEnd || null,
-        preferredTimeWindow: form.preferredTime || null,
-      })
-      const skills = await updateCandidateSkills(form.skills)
+      const [, , skills] = await Promise.all([
+        updateCandidateProfile({
+          fullName: form.fullName,
+          timezone: candidateDisplayTimezone(form.timezone),
+          headline: form.headline.trim() || null,
+          bio: form.bio.trim() || null,
+          targetRole: profileTargetRoleSaveValue(form.targetRole),
+          candidateLevel: form.candidateLevel.trim() || null,
+          targetCompany: form.targetCompany.trim() || null,
+        }),
+        updateCandidatePreferences({
+          interviewType: form.interviewType.trim() || null,
+          skills: form.skills,
+          preferredDate: form.preferredDate || null,
+          preferredDateEnd: form.preferredDateEnd || null,
+          preferredTimeWindow: form.preferredTime || null,
+        }),
+        updateCandidateSkills(form.skills),
+      ])
       const next = { ...form, skills }
       setForm(next)
       setSavedForm(next)
@@ -389,22 +387,6 @@ export function CandidateProfilePage() {
       setSaveError(caught instanceof Error ? caught.message : 'Could not save your profile.')
     } finally {
       setSaving(false)
-    }
-  }
-
-  async function deleteAccount() {
-    if (!accountDeletionConfirmed(deletePhrase)) return
-    setDeleting(true)
-    setDeleteError(null)
-    try {
-      // Delete first, then hard-redirect. Signing out here lets RequireCandidateAuth
-      // send users to `/?auth=login` and the deleted banner never appears.
-      await deleteMyCandidateAccount()
-      await goToAccountDeletedLogin()
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : 'Could not delete your account.'
-      setDeleteError(message)
-      setDeleting(false)
     }
   }
 
@@ -495,6 +477,12 @@ export function CandidateProfilePage() {
                 ) : (
                   <p className="mt-2 text-sm text-slate-500">Add a headline so this page feels like your prep home.</p>
                 )}
+                <Link
+                  to="/candidate/settings"
+                  className="mt-2 inline-block text-sm font-medium text-violet-700 hover:underline"
+                >
+                  Account settings
+                </Link>
               </div>
             </div>
             <div className="flex items-center gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/80 px-4 py-3">
@@ -616,9 +604,23 @@ export function CandidateProfilePage() {
             <ProfileSection
               icon={<Target className="h-5 w-5" />}
               title="Interview goals"
-              description="Skills and company signal drive who we recommend."
+              description="Target role, skills, and company signal drive who we recommend."
             >
               <div className="grid gap-4">
+                <div>
+                  <FieldLabel htmlFor="targetRole">Target role</FieldLabel>
+                  <RoleSuggestInput
+                    id="targetRole"
+                    options={TARGET_ROLES}
+                    placeholder="Backend Engineer, Product Manager…"
+                    value={form.targetRole}
+                    onChange={(targetRole) => setForm({ ...form, targetRole })}
+                  />
+                  <p className="mt-1 text-xs text-slate-500">
+                    Prefills from the role you chose on Welcome. This stays separate from headline and skills.
+                  </p>
+                </div>
+
                 <div>
                   <FieldLabel htmlFor="targetCompany">Target company</FieldLabel>
                   <TextInput
@@ -842,8 +844,6 @@ export function CandidateProfilePage() {
 
           <SavedJobTargets />
 
-          <NotificationPreferencesCard />
-
           <ProfileSection
             icon={<Bookmark className="h-5 w-5" />}
             title="Saved interviewers"
@@ -873,38 +873,6 @@ export function CandidateProfilePage() {
             ) : null}
           </ProfileSection>
 
-          <ProfileSection
-            tone="danger"
-            icon={<Trash2 className="h-5 w-5" />}
-            title="Delete account"
-            description="Cancels upcoming or live interviews, then deletes this candidate account."
-          >
-            <p className="text-sm leading-6 text-slate-600">
-              If this email is also an interviewer account, that interviewer login stays. Type DELETE to confirm.
-            </p>
-            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <TextInput
-                aria-label="Type DELETE to confirm account deletion"
-                value={deletePhrase}
-                onChange={(event) => setDeletePhrase(event.target.value)}
-                placeholder="Type DELETE here"
-                className="text-base"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-              <Button
-                variant="danger"
-                fullWidth
-                className="sm:w-auto"
-                disabled={!accountDeletionConfirmed(deletePhrase) || deleting}
-                onClick={() => void deleteAccount()}
-              >
-                {deleting ? 'Deleting…' : 'Delete account'}
-              </Button>
-            </div>
-            {deleteError ? <p className="mt-2 text-sm text-red-700">{deleteError}</p> : null}
-          </ProfileSection>
         </div>
       </div>
     </div>

@@ -179,9 +179,11 @@ export function WelcomePage() {
     const storedRoles = formatStoredRoles(nextRoles)
     setSaving(true)
     try {
-      await updateCandidateProfile({ targetRole: storedRoles, headline: primaryRole })
-      await updateCandidateSkills(nextSkills)
-      await updateCandidatePreferences({ skills: nextSkills })
+      await Promise.all([
+        updateCandidateProfile({ targetRole: storedRoles, headline: primaryRole }),
+        updateCandidateSkills(nextSkills),
+        updateCandidatePreferences({ skills: nextSkills }),
+      ])
       setPreferences({
         targetRole: primaryRole,
         candidateLevel: '',

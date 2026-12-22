@@ -81,7 +81,39 @@ function displayNameFromUser(user: { email?: string | null; user_metadata?: Reco
   return local || 'Candidate'
 }
 
+// Pages and save flows call getCandidateProfile several times in a row; each
+// uncached load is 4 network round trips (auth, claim RPC, two selects).
+const ACCOUNT_CACHE_MS = 15_000
+let accountCache: { userId: string; at: number; promise: Promise<CandidateAccount> } | null = null
+
+export function invalidateCandidateProfileCache() {
+  accountCache = null
+}
+
 export async function getCandidateProfile(options?: { retries?: number }): Promise<CandidateAccount> {
+  const { data } = await supabase.auth.getSession()
+  const sessionUserId = data.session?.user.id
+  if (
+    sessionUserId &&
+    accountCache &&
+    accountCache.userId === sessionUserId &&
+    Date.now() - accountCache.at < ACCOUNT_CACHE_MS
+  ) {
+    return accountCache.promise
+  }
+
+  const promise = loadCandidateProfile(options)
+  if (sessionUserId) {
+    const entry = { userId: sessionUserId, at: Date.now(), promise }
+    accountCache = entry
+    promise.catch(() => {
+      if (accountCache === entry) accountCache = null
+    })
+  }
+  return promise
+}
+
+async function loadCandidateProfile(options?: { retries?: number }): Promise<CandidateAccount> {
   const user = await requireUser()
   const retries = options?.retries ?? 0
   let lastError: Error | null = null
@@ -185,6 +217,7 @@ export async function updateCandidateProfile(updates: CandidateProfileUpdates): 
     fail(error)
   }
 
+  invalidateCandidateProfileCache()
   return getCandidateProfile()
 }
 

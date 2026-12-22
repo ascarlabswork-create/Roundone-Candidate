@@ -124,6 +124,9 @@ function RecentInterviewRow({ dashboard }: { dashboard: CandidateDashboard }) {
               <div className="flex flex-col gap-2 sm:items-end">
                 <CandidateFeedbackAction bookingId={item.id} status={item.status} hasFeedback={item.hasFeedback} />
                 <CandidateReviewAction bookingId={item.id} status={item.status} hasReview={item.hasReview} />
+                <Link to={`/candidate/interview/${item.id}`} className="text-sm font-medium text-coral-700">
+                  JobRound feedback
+                </Link>
               </div>
             </div>
           </li>

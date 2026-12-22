@@ -1,9 +1,12 @@
 import {
   canJoinInterview,
   canViewInterview,
+  candidateInterviewFinished,
+  candidateReviewStatus,
   groupInterviewHistory,
   interviewHistorySection,
   interviewJoinState,
+  interviewServerJoinState,
   interviewStatusLabel,
   isCandidateUpcomingInterview,
   parseInterviewSession,
@@ -145,6 +148,28 @@ export function runInterviewSessionChecks() {
     isCandidateUpcomingInterview({ status: 'confirmed', endsAtUtc: confirmed.endsAtUtc }, session, now),
     'Confirmed bookings with a session stay upcoming',
   )
+
+  const afterEnd = new Date('2026-12-16T08:00:00.000Z')
+  const pastConfirmed = {
+    status: 'confirmed',
+    startsAtUtc: '2026-12-09T03:30:00.000Z',
+    endsAtUtc: '2026-12-09T04:15:00.000Z',
+    session: null,
+  }
+  expect(candidateInterviewFinished(pastConfirmed, afterEnd), 'A confirmed interview past its end is finished')
+  expect(candidateReviewStatus(pastConfirmed, afterEnd) === 'completed', 'Finished interviews can show review actions')
+  expect(
+    interviewServerJoinState('confirmed', { phase: 'closed', canJoin: false }) === 'completed',
+    'A closed room after a live interview is treated as completed',
+  )
+  const regrouped = groupInterviewHistory(
+    [
+      pastConfirmed,
+      { status: 'confirmed', startsAtUtc: '2026-12-20T03:30:00.000Z', endsAtUtc: '2026-12-20T04:15:00.000Z', session },
+    ],
+    afterEnd,
+  )
+  expect(regrouped.completed.length === 1 && regrouped.upcoming.length === 1, 'Past confirmed interviews leave upcoming')
 
   return true
 }

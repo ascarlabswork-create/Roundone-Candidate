@@ -21,7 +21,9 @@ import { ErrorState, Skeleton } from '../components/ui/primitives.tsx'
 import { useAsync } from '../lib/useAsync.ts'
 import {
   getCandidateInterviewByBooking,
+  candidateReviewStatus,
   interviewJoinState,
+  interviewServerJoinState,
   interviewRoomOpensAtUtc,
   interviewStatusLabel,
   canJoinInterview,
@@ -29,6 +31,7 @@ import {
 } from '../services/interviewSessions.ts'
 import { shouldMountInterviewCall, shouldStayInPreCallLobby } from '../interview/callModel.ts'
 import { chooseRecordingFile, writeRecordingFile } from '../interview/saveRecordingFile.ts'
+import { interviewNotesFileName, SaveCancelledError, saveTextToComputer } from '../interview/saveNotesFile.ts'
 import {
   canSaveInterviewRecording,
   mergeInterviewMessages,
@@ -71,6 +74,7 @@ export function InterviewRoomPage() {
   const navigate = useNavigate()
   const wantJoin = params.get('join') === '1'
   const interviewState = useAsync(() => getCandidateInterviewByBooking(id), [id])
+  const [freshInterview, setFreshInterview] = useState<CandidateInterview | null>(null)
   const [joined, setJoined] = useState(false)
   const [timing, setTiming] = useState<InterviewServerTiming | null>(null)
   const [clockAnchor, setClockAnchor] = useState<{ serverMs: number; perf: number } | null>(null)
@@ -117,9 +121,20 @@ export function InterviewRoomPage() {
       roomClosed.current = true
       void endInterviewRoom(sessionId)
     }
-  }, [timing, sessionId])
+    if (timing.phase === 'ended' || timing.phase === 'closed') {
+      let cancelled = false
+      void getCandidateInterviewByBooking(id)
+        .then((next) => {
+          if (!cancelled) setFreshInterview(next)
+        })
+        .catch(() => undefined)
+      return () => {
+        cancelled = true
+      }
+    }
+  }, [timing, sessionId, id])
 
-  if (interviewState.status === 'loading') {
+  if (interviewState.status === 'loading' && !interviewState.data && !freshInterview) {
     return (
       <div className="p-8">
         <Skeleton className="h-96" />
@@ -127,7 +142,7 @@ export function InterviewRoomPage() {
     )
   }
 
-  if (interviewState.status === 'error' || !interviewState.data) {
+  if ((interviewState.status === 'error' && !interviewState.data && !freshInterview) || (!interviewState.data && !freshInterview)) {
     const denied =
       interviewState.status === 'error' &&
       (interviewState.error.toLowerCase().includes('access') || interviewState.error.toLowerCase().includes('not found'))
@@ -150,14 +165,29 @@ export function InterviewRoomPage() {
     )
   }
 
-  const interview = interviewState.data
+  const interview = freshInterview ?? interviewState.data
+  if (!interview) {
+    return (
+      <div className="mx-auto max-w-lg p-8">
+        <ErrorState title="Unable to load interview" body="You don’t have access to this interview." />
+      </div>
+    )
+  }
   const clockNow = clockAnchor
     ? new Date(clockAnchor.serverMs + (performance.now() - clockAnchor.perf))
     : new Date(now)
-  const joinState = timing
-    ? serverJoinState(interview.status, timing)
+  const scheduledEnd = new Date(timing?.endsAt ?? interview.endsAtUtc).getTime()
+  const timeUp = !Number.isNaN(scheduledEnd) && clockNow.getTime() >= scheduledEnd
+  let joinState = timing
+    ? interviewServerJoinState(interview.status, timing)
     : interviewJoinState(interview, interview.session, clockNow)
-  const joinable = timing ? timing.canJoin : canJoinInterview(interview, interview.session, clockNow)
+  if (
+    timeUp &&
+    (interview.status === 'confirmed' || interview.status === 'in_progress' || interview.status === 'completed')
+  ) {
+    joinState = 'completed'
+  }
+  const joinable = timeUp ? false : timing ? timing.canJoin : canJoinInterview(interview, interview.session, clockNow)
   const showWorkspace = shouldMountInterviewCall({
     canJoin: joinable,
     hasSession: Boolean(interview.session),
@@ -165,6 +195,7 @@ export function InterviewRoomPage() {
     status: interview.status,
   })
   const remaining = remainingUntil(timing?.endsAt ?? interview.endsAtUtc, clockNow)
+  const finished = joinState === 'completed'
 
   if (
     joinState === 'completed' ||
@@ -198,24 +229,11 @@ export function InterviewRoomPage() {
       interview={interview}
       remaining={remaining}
       accepted={params.get('accepted') === '1'}
-      onLeave={() => navigate('/candidate/interviews')}
+      onLeave={() =>
+        navigate(finished ? `/candidate/interview/${interview.id}` : '/candidate/interviews', { replace: true })
+      }
     />
   )
-}
-
-function serverJoinState(
-  status: string,
-  timing: InterviewServerTiming,
-): ReturnType<typeof interviewJoinState> {
-  if (status === 'cancelled' || status === 'rescheduled') return 'cancelled'
-  if (status === 'no_show') return 'no_show'
-  if (status === 'completed' || timing.phase === 'ended') return 'completed'
-  if (timing.phase === 'closed') return 'closed'
-  if (timing.phase === 'scheduled') return 'upcoming'
-  if (timing.phase === 'lobby') return 'lobby'
-  if (timing.canJoin && status === 'in_progress') return 'in_progress'
-  if (timing.canJoin) return 'joinable'
-  return 'closed'
 }
 
 function InterviewStatusScreen({
@@ -253,22 +271,33 @@ function InterviewStatusScreen({
             <>
               <CandidateFeedbackAction
                 bookingId={interview.id}
-                status={interview.status}
+                status={candidateReviewStatus(interview)}
                 hasFeedback={interview.hasFeedback}
                 size="md"
               />
               <CandidateReviewAction
                 bookingId={interview.id}
-                status={interview.status}
+                status={candidateReviewStatus(interview)}
                 hasReview={interview.hasReview}
                 size="md"
               />
               {interview.session ? <InterviewRecordingSave sessionId={interview.session.id} /> : null}
-              {interview.session ? <InterviewNotesCard sessionId={interview.session.id} /> : null}
+              {interview.session ? (
+                <InterviewNotesCard
+                  sessionId={interview.session.id}
+                  interviewerName={interview.interviewerName}
+                  startsAtUtc={interview.startsAtUtc}
+                />
+              ) : null}
               {interview.session ? <InterviewAppFeedback sessionId={interview.session.id} /> : null}
             </>
           ) : null}
-          <Button variant="outline" onClick={() => navigate('/candidate/interviews')}>
+          <Button
+            variant="outline"
+            onClick={() =>
+              navigate(joinState === 'completed' ? '/candidate/interviews?tab=completed' : '/candidate/interviews')
+            }
+          >
             Back to My Interviews
           </Button>
         </div>
@@ -383,6 +412,8 @@ function InterviewWorkspace({
   const [sending, setSending] = useState(false)
   const [notes, setNotes] = useState('')
   const [notesStatus, setNotesStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [notesExporting, setNotesExporting] = useState(false)
+  const [notesExportError, setNotesExportError] = useState<string | null>(null)
   const [recording, setRecording] = useState<InterviewRecordingState>('idle')
   const [recordingPath, setRecordingPath] = useState<string | null>(null)
   const [recordingBusy, setRecordingBusy] = useState(false)
@@ -392,6 +423,8 @@ function InterviewWorkspace({
   const notesReady = useRef(false)
   const notesDirty = useRef(false)
   const notesValue = useRef('')
+  const lastSavedNotes = useRef<string | null>(null)
+  const notesSaving = useRef(false)
   const expanded = fullscreen || maximized
   const unread = userId ? unreadChatCount(messages, userId, seenIds) : 0
 
@@ -431,16 +464,11 @@ function InterviewWorkspace({
         if (!notesDirty.current) {
           setNotes(value)
           notesValue.current = value
+          lastSavedNotes.current = value
         }
         notesReady.current = true
         if (notesDirty.current && userIdRef.current) {
-          void saveInterviewNotes(sessionId, userIdRef.current, notesValue.current)
-            .then(() => {
-              if (!cancelled) setNotesStatus('saved')
-            })
-            .catch(() => {
-              if (!cancelled) setNotesStatus('error')
-            })
+          void persistNotes(notesValue.current, { force: true })
         }
       })
       .catch(() => {
@@ -501,6 +529,7 @@ function InterviewWorkspace({
     notesDirty.current = true
     notesValue.current = value
     setNotes(value)
+    setNotesStatus(value === lastSavedNotes.current ? 'saved' : 'idle')
     if (!notesReady.current || !userIdRef.current || !sessionId) return
     if (notesTimer.current != null) window.clearTimeout(notesTimer.current)
     notesTimer.current = window.setTimeout(() => {
@@ -508,15 +537,47 @@ function InterviewWorkspace({
     }, 800)
   }
 
-  async function persistNotes(value: string) {
+  async function persistNotes(value: string, options?: { force?: boolean }) {
     const owner = userIdRef.current
     if (!owner || !sessionId) return
+    if (notesTimer.current != null) {
+      window.clearTimeout(notesTimer.current)
+      notesTimer.current = null
+    }
+    if (!options?.force && lastSavedNotes.current === value) {
+      setNotesStatus('saved')
+      return
+    }
+    if (notesSaving.current) return
+    notesSaving.current = true
     setNotesStatus('saving')
     try {
       await saveInterviewNotes(sessionId, owner, value)
-      setNotesStatus('saved')
+      lastSavedNotes.current = value
+      if (notesValue.current === value) {
+        notesDirty.current = false
+        setNotesStatus('saved')
+      } else {
+        setNotesStatus('idle')
+      }
     } catch {
       setNotesStatus('error')
+    } finally {
+      notesSaving.current = false
+    }
+  }
+
+  async function saveNotesToComputer() {
+    if (!notes.trim() || notesExporting) return
+    setNotesExporting(true)
+    setNotesExportError(null)
+    try {
+      await saveTextToComputer(notes, interviewNotesFileName(interview.interviewerName, interview.startsAtUtc))
+    } catch (caught) {
+      if (caught instanceof SaveCancelledError) return
+      setNotesExportError(caught instanceof Error ? caught.message : 'Could not save notes to this computer.')
+    } finally {
+      setNotesExporting(false)
     }
   }
 
@@ -630,8 +691,11 @@ function InterviewWorkspace({
       <InterviewNotesPanel
         notes={notes}
         status={notesStatus}
+        exporting={notesExporting}
+        exportError={notesExportError}
         onChange={queueNotes}
         onSave={() => void persistNotes(notes)}
+        onSaveToComputer={() => void saveNotesToComputer()}
         onClose={() => choosePanel('notes')}
       />
     ) : null
