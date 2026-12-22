@@ -8,13 +8,10 @@ import {
   Mail,
   Sparkles,
   Target,
-  Trash2,
   UserRound,
 } from 'lucide-react'
-import { accountDeletionConfirmed } from '../account/deletion.ts'
 import { NormalizationSuggestions } from '../components/matching/NormalizationSuggestions.tsx'
 import { SavedJobTargets } from '../components/profile/SavedJobTargets.tsx'
-import { NotificationPreferencesCard } from '../components/notifications/NotificationPreferencesCard.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Avatar } from '../components/ui/identity.tsx'
 import { RoleSuggestInput } from '../components/ui/RoleSuggestInput.tsx'
@@ -49,8 +46,6 @@ import {
   updateCandidateProfile,
   updateCandidateSkills,
 } from '../services/candidateProfile.ts'
-import { deleteMyCandidateAccount, goToAccountDeletedLogin } from '../services/deleteCandidateAccount.ts'
-import { prepareExitSurvey, sendExitSurvey } from '../services/exitSurvey.ts'
 import { useSavedInterviewers } from '../state/saved.tsx'
 import { useSession } from '../state/session.tsx'
 import { useToast } from '../state/toast.tsx'
@@ -208,9 +203,6 @@ export function CandidateProfilePage() {
   const [editDraft, setEditDraft] = useState('')
   const [skillError, setSkillError] = useState<string | null>(null)
   const [skillBusy, setSkillBusy] = useState(false)
-  const [deletePhrase, setDeletePhrase] = useState('')
-  const [deleteError, setDeleteError] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -398,24 +390,6 @@ export function CandidateProfilePage() {
     }
   }
 
-  async function deleteAccount() {
-    if (!accountDeletionConfirmed(deletePhrase)) return
-    setDeleting(true)
-    setDeleteError(null)
-    try {
-      // Delete first, then hard-redirect. Signing out here lets RequireCandidateAuth
-      // send users to `/?auth=login` and the deleted banner never appears.
-      const exitSurvey = await prepareExitSurvey('candidate')
-      await deleteMyCandidateAccount()
-      await sendExitSurvey(exitSurvey)
-      await goToAccountDeletedLogin()
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : 'Could not delete your account.'
-      setDeleteError(message)
-      setDeleting(false)
-    }
-  }
-
   if (status === 'loading') {
     return (
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-10 sm:px-6">
@@ -503,6 +477,12 @@ export function CandidateProfilePage() {
                 ) : (
                   <p className="mt-2 text-sm text-slate-500">Add a headline so this page feels like your prep home.</p>
                 )}
+                <Link
+                  to="/candidate/settings"
+                  className="mt-2 inline-block text-sm font-medium text-violet-700 hover:underline"
+                >
+                  Account settings
+                </Link>
               </div>
             </div>
             <div className="flex items-center gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/80 px-4 py-3">
@@ -864,8 +844,6 @@ export function CandidateProfilePage() {
 
           <SavedJobTargets />
 
-          <NotificationPreferencesCard />
-
           <ProfileSection
             icon={<Bookmark className="h-5 w-5" />}
             title="Saved interviewers"
@@ -895,38 +873,6 @@ export function CandidateProfilePage() {
             ) : null}
           </ProfileSection>
 
-          <ProfileSection
-            tone="danger"
-            icon={<Trash2 className="h-5 w-5" />}
-            title="Delete account"
-            description="Cancels upcoming or live interviews, then deletes this candidate account."
-          >
-            <p className="text-sm leading-6 text-slate-600">
-              If this email is also an interviewer account, that interviewer login stays. Type DELETE to confirm.
-            </p>
-            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <TextInput
-                aria-label="Type DELETE to confirm account deletion"
-                value={deletePhrase}
-                onChange={(event) => setDeletePhrase(event.target.value)}
-                placeholder="Type DELETE here"
-                className="text-base"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-              <Button
-                variant="danger"
-                fullWidth
-                className="sm:w-auto"
-                disabled={!accountDeletionConfirmed(deletePhrase) || deleting}
-                onClick={() => void deleteAccount()}
-              >
-                {deleting ? 'Deleting…' : 'Delete account'}
-              </Button>
-            </div>
-            {deleteError ? <p className="mt-2 text-sm text-red-700">{deleteError}</p> : null}
-          </ProfileSection>
         </div>
       </div>
     </div>
