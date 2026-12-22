@@ -1440,3 +1440,24 @@
     transform: none;
   }
 }
+
+.exit-survey-step {
+  animation: exit-survey-step 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes exit-survey-step {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exit-survey-step {
+    animation: none;
+  }
+}

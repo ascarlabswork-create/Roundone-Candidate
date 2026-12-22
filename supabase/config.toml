@@ -58,3 +58,7 @@ verify_jwt = true
 # Server-to-server worker bridge. Auth is NOTIFICATION_WORKER_SECRET (not user JWT).
 [functions.notification-worker]
 verify_jwt = false
+
+# Survey visitors no longer have an account; "prepare" checks the caller's JWT itself.
+[functions.exit-survey]
+verify_jwt = false

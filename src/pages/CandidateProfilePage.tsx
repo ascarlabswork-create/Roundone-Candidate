@@ -50,6 +50,7 @@ import {
   updateCandidateSkills,
 } from '../services/candidateProfile.ts'
 import { deleteMyCandidateAccount, goToAccountDeletedLogin } from '../services/deleteCandidateAccount.ts'
+import { prepareExitSurvey, sendExitSurvey } from '../services/exitSurvey.ts'
 import { useSavedInterviewers } from '../state/saved.tsx'
 import { useSession } from '../state/session.tsx'
 import { useToast } from '../state/toast.tsx'
@@ -404,7 +405,9 @@ export function CandidateProfilePage() {
     try {
       // Delete first, then hard-redirect. Signing out here lets RequireCandidateAuth
       // send users to `/?auth=login` and the deleted banner never appears.
+      const exitSurvey = await prepareExitSurvey('candidate')
       await deleteMyCandidateAccount()
+      await sendExitSurvey(exitSurvey)
       await goToAccountDeletedLogin()
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'Could not delete your account.'

@@ -9,6 +9,7 @@ import { UpdatePasswordPage } from '../pages/UpdatePasswordPage.tsx'
 import { BookPage } from '../pages/BookPage.tsx'
 import { CandidateProfilePage } from '../pages/CandidateProfilePage.tsx'
 import { ConfirmationPage } from '../pages/ConfirmationPage.tsx'
+import { ExitSurveyPage } from '../pages/ExitSurveyPage.tsx'
 import { FeedbackPage } from '../pages/FeedbackPage.tsx'
 import { ReviewPage } from '../pages/ReviewPage.tsx'
 import { FindPage } from '../pages/FindPage.tsx'
@@ -51,6 +52,7 @@ export function AppRouter() {
         <BookingCallListener />
         <Routes>
         <Route path="/product-film" element={<ProductFilmPage />} />
+        <Route path="/candidate/exit-survey" element={<ExitSurveyPage />} />
         <Route element={<CandidateLayout />}>
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/cookies" element={<CookiePolicyPage />} />
