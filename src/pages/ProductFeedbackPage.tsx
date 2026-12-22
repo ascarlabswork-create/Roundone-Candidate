@@ -4,31 +4,29 @@ import { Button } from '../components/ui/Button.tsx'
 import { Card, FieldLabel, TextArea } from '../components/ui/primitives.tsx'
 import {
   PRODUCT_FEEDBACK_MAIL,
-  PRODUCT_FEEDBACK_TOPICS,
+  PRODUCT_FEEDBACK_RATINGS,
   productFeedbackMailto,
   submitProductFeedback,
-  type ProductFeedbackTopic,
 } from '../services/productFeedback.ts'
 
 export function ProductFeedbackPage() {
   const [message, setMessage] = useState('')
   const [rating, setRating] = useState<number | null>(null)
-  const [topic, setTopic] = useState<ProductFeedbackTopic | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState(false)
-  const ready = rating != null && topic != null && Boolean(message.trim())
+  const ready = rating != null && Boolean(message.trim())
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
-    if (rating == null || topic == null) {
-      setError('Choose a rating and a topic, then describe it.')
+    if (rating == null) {
+      setError('Choose a rating, then describe it.')
       return
     }
     setBusy(true)
     setError(null)
     try {
-      await submitProductFeedback({ persona: 'candidate', topic, message, rating })
+      await submitProductFeedback({ persona: 'candidate', message, rating })
       setSent(true)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not send feedback.')
@@ -58,7 +56,6 @@ export function ProductFeedbackPage() {
                 setSent(false)
                 setMessage('')
                 setRating(null)
-                setTopic(null)
               }}
             >
               Send more feedback
@@ -67,47 +64,31 @@ export function ProductFeedbackPage() {
         ) : (
           <form className="space-y-5" onSubmit={(event) => void onSubmit(event)}>
             <div>
-              <p className="mb-1.5 text-sm font-medium text-slate-800">How is the product? (required)</p>
+              <p className="mb-1.5 text-sm font-medium text-slate-800">How is the product today? (required)</p>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Rating">
-                {[1, 2, 3, 4, 5].map((value) => (
+                {PRODUCT_FEEDBACK_RATINGS.map((item) => (
                   <button
-                    key={value}
+                    key={item.value}
                     type="button"
-                    aria-pressed={rating === value}
-                    className={`h-9 w-9 rounded-xl border text-sm font-medium ${
-                      rating === value
+                    aria-pressed={rating === item.value}
+                    aria-label={`${item.value}, ${item.label}`}
+                    className={`min-w-16 rounded-xl border px-2 py-2 text-center ${
+                      rating === item.value
                         ? 'border-navy-950 bg-navy-950 text-white'
                         : 'border-black/10 bg-white text-navy-950 hover:bg-slate-50'
                     }`}
-                    onClick={() => setRating(value)}
+                    onClick={() => setRating(item.value)}
                   >
-                    {value}
+                    <span className="block text-sm font-semibold">{item.value}</span>
+                    <span className={`block text-[11px] font-normal ${rating === item.value ? 'text-white/80' : 'text-slate-500'}`}>
+                      {item.label}
+                    </span>
                   </button>
                 ))}
               </div>
             </div>
             <div>
-              <p className="mb-1.5 text-sm font-medium text-slate-800">What is this about? (required)</p>
-              <div className="flex flex-col gap-2">
-                {PRODUCT_FEEDBACK_TOPICS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={topic === item.id}
-                    className={`rounded-xl border px-3 py-2.5 text-left text-sm font-medium ${
-                      topic === item.id
-                        ? 'border-violet-600 bg-violet-50 text-navy-950'
-                        : 'border-black/10 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                    onClick={() => setTopic(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <FieldLabel htmlFor="product-feedback">Describe it (required)</FieldLabel>
+              <FieldLabel htmlFor="product-feedback">Write your feedback (required)</FieldLabel>
               <TextArea
                 id="product-feedback"
                 required
@@ -118,7 +99,7 @@ export function ProductFeedbackPage() {
                 placeholder="What happened, which page, and what should we change?"
               />
             </div>
-            {error ? <p className="text-sm text-red-700">{error}</p> : null}
+            {error ? <p className="mt-1 text-sm text-red-700">{error}</p> : null}
             <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" disabled={busy || !ready}>
                 {busy ? 'Sending…' : 'Send feedback'}
@@ -126,7 +107,7 @@ export function ProductFeedbackPage() {
               {ready ? (
                 <a
                   className="text-sm font-medium text-violet-700 hover:underline"
-                  href={productFeedbackMailto({ topic: topic!, message, rating: rating! })}
+                  href={productFeedbackMailto({ message, rating: rating! })}
                 >
                   Email {PRODUCT_FEEDBACK_MAIL}
                 </a>

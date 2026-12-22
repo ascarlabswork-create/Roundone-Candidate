@@ -4,27 +4,19 @@ export const PRODUCT_FEEDBACK_MAIL = 'support@jobround.ai'
 
 export type ProductFeedbackPersona = 'candidate' | 'interviewer'
 
-export const PRODUCT_FEEDBACK_TOPICS = [
-  { id: 'issue', label: 'Something is broken' },
-  { id: 'idea', label: 'Feature idea' },
-  { id: 'other', label: 'Something else' },
+export const PRODUCT_FEEDBACK_RATINGS = [
+  { value: 1, label: 'Very poor' },
+  { value: 2, label: 'Poor' },
+  { value: 3, label: 'Okay' },
+  { value: 4, label: 'Good' },
+  { value: 5, label: 'Excellent' },
 ] as const
 
-export type ProductFeedbackTopic = (typeof PRODUCT_FEEDBACK_TOPICS)[number]['id']
-
-function topicLabel(topic: ProductFeedbackTopic) {
-  return PRODUCT_FEEDBACK_TOPICS.find((item) => item.id === topic)?.label ?? topic
+export function composeProductFeedbackMessage(input: { message: string; rating: number }) {
+  return `Rating: ${input.rating}/5\n\n${input.message.trim()}`
 }
 
-export function composeProductFeedbackMessage(input: {
-  topic: ProductFeedbackTopic
-  message: string
-  rating: number
-}) {
-  return `Topic: ${topicLabel(input.topic)}\nRating: ${input.rating}/5\n\n${input.message.trim()}`
-}
-
-export function productFeedbackMailto(input: { topic: ProductFeedbackTopic; message: string; rating: number }) {
+export function productFeedbackMailto(input: { message: string; rating: number }) {
   const subject = encodeURIComponent('jobround.ai product feedback')
   const body = encodeURIComponent(composeProductFeedbackMessage(input))
   return `mailto:${PRODUCT_FEEDBACK_MAIL}?subject=${subject}&body=${body}`
@@ -32,7 +24,6 @@ export function productFeedbackMailto(input: { topic: ProductFeedbackTopic; mess
 
 export async function submitProductFeedback(input: {
   persona: ProductFeedbackPersona
-  topic: ProductFeedbackTopic
   message: string
   rating: number
 }) {
@@ -50,7 +41,7 @@ export async function submitProductFeedback(input: {
     user_id: user.id,
     persona: input.persona,
     rating: input.rating,
-    message: composeProductFeedbackMessage({ topic: input.topic, message: note, rating: input.rating }),
+    message: composeProductFeedbackMessage({ message: note, rating: input.rating }),
   })
   if (error) throw new Error('Could not send feedback. Try again, or email support.')
 }
