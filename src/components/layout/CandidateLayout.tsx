@@ -1,11 +1,12 @@
 import { useEffect } from 'react'
-import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom'
 import {
   isAuthRecoveryUrl,
   isInPasswordRecoveryFlow,
   markPasswordRecoveryPending,
 } from '../../lib/authRecovery.ts'
 import { syncBodyScrollLock } from '../../lib/bodyScrollLock.ts'
+import { rememberReferralCode } from '../../lib/referral.ts'
 import { useNotifications } from '../../state/notifications.tsx'
 import { useSession } from '../../state/session.tsx'
 import { useToast } from '../../state/toast.tsx'
@@ -24,9 +25,14 @@ export function CandidateLayout() {
   const signedIn = status === 'authenticated' && Boolean(account)
   const unreadBadge = unreadCount != null && unreadCount > 0 ? (unreadCount > 99 ? '99+' : String(unreadCount)) : null
   const location = useLocation()
+  const [params] = useSearchParams()
   const onWelcome = location.pathname === '/candidate/welcome'
   const onUpdatePassword = location.pathname === '/candidate/update-password'
   const passwordRecovery = isInPasswordRecoveryFlow()
+
+  useEffect(() => {
+    rememberReferralCode(params.get('ref'))
+  }, [params])
 
   useEffect(() => {
     if (isAuthRecoveryUrl()) markPasswordRecoveryPending()

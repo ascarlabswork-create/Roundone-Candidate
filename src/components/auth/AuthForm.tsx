@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '../ui/Button.tsx'
 import { FieldLabel, PasswordInput, TextInput } from '../ui/primitives.tsx'
 import { candidateDisplayTimezone } from '../../lib/candidateTimezone.ts'
+import { readRememberedReferralCode } from '../../lib/referral.ts'
 import { cn } from '../../lib/cn.ts'
 import {
   authErrorMessage,
@@ -176,6 +177,7 @@ export function AuthForm({
         email,
         password,
         timezone: candidateDisplayTimezone(),
+        referredByCode: readRememberedReferralCode() || undefined,
       })
       if (result.needsEmailConfirmation) {
         setNeedsConfirmation(true)
