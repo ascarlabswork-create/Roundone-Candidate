@@ -112,6 +112,7 @@ export function BookPage() {
   const [rechecking, setRechecking] = useState(false)
   const [salaryRangeId, setSalaryRangeId] = useState('')
   const creatingRef = useRef(false)
+  const skippedEmptyWindowRef = useRef('')
 
   const requestedStep = Number(params.get('step') ?? '1')
   const step: 1 | 2 = requestedStep >= 2 && draft.startsAtUtc ? 2 : 1
@@ -251,6 +252,15 @@ export function BookPage() {
     () => groupSlotsByDisplayDate(rangedSlots, displayTimeZone),
     [rangedSlots, displayTimeZone],
   )
+
+  // Matches look four weeks ahead; open on the later two weeks when the first two are full.
+  useEffect(() => {
+    if (step !== 1 || windowIndex !== 0 || !availabilityReady) return
+    if (preferenceState.status === 'loading' || days.length > 0) return
+    if (skippedEmptyWindowRef.current === availabilityKey) return
+    skippedEmptyWindowRef.current = availabilityKey
+    setWindowIndex(1)
+  }, [availabilityKey, availabilityReady, days.length, preferenceState.status, step, windowIndex])
 
   const selectedSlot: UtcBookableSlot | null =
     draft.startsAtUtc && draft.endsAtUtc

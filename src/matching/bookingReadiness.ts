@@ -9,6 +9,7 @@ export function classifyBookingReadiness(input: {
   timezone: string
   preferredDate?: string | null
   preferredDateEnd?: string | null
+  now?: Date
 }): BookingReadiness {
   // Services are optional: open times from availability alone are bookable.
   if (input.slots.length === 0) return 'no_availability'
@@ -18,6 +19,7 @@ export function classifyBookingReadiness(input: {
     input.timezone,
     input.preferredDate,
     input.preferredDateEnd,
+    input.now,
   )
   return inRange.length > 0 ? 'ready' : 'outside_range'
 }

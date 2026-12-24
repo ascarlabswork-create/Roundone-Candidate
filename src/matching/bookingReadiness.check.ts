@@ -5,6 +5,8 @@ function expect(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
 }
 
+const now = new Date('2026-10-01T00:00:00.000Z')
+
 const pythonSlot = {
   startsAtUtc: '2026-10-05T04:30:00.000Z',
   endsAtUtc: '2026-10-05T05:30:00.000Z',
@@ -35,6 +37,7 @@ expect(
     timezone: 'Asia/Kolkata',
     preferredDate: '2026-10-01',
     preferredDateEnd: '2026-10-15',
+    now,
   }) === 'ready',
   'a slot inside the preferred range can be booked',
 )
@@ -44,8 +47,21 @@ expect(
     serviceCount: 1,
     slots: [pythonSlot],
     timezone: 'Asia/Kolkata',
+    preferredDate: '2026-09-10',
+    preferredDateEnd: '2026-09-20',
+    now,
+  }) === 'ready',
+  'a preferred range that is already over does not hide open slots',
+)
+
+expect(
+  classifyBookingReadiness({
+    serviceCount: 1,
+    slots: [pythonSlot],
+    timezone: 'Asia/Kolkata',
     preferredDate: '2026-11-01',
     preferredDateEnd: '2026-11-15',
+    now,
   }) === 'outside_range',
   'a slot outside the preferred range is hidden from booking',
 )
@@ -62,6 +78,7 @@ expect(
     timezone: 'Asia/Kolkata',
     preferredDate: '2026-10-06',
     preferredDateEnd: '2026-10-06',
+    now,
   }) === 'ready',
   'a Central Time evening is the next morning in India and stays bookable',
 )
@@ -73,6 +90,7 @@ expect(
     timezone: 'America/Chicago',
     preferredDate: '2026-10-06',
     preferredDateEnd: '2026-10-06',
+    now,
   }) === 'outside_range',
   'the same instant is still 5 October in Central Time',
 )

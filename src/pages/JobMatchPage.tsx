@@ -789,14 +789,18 @@ export function JobMatchPage() {
                     ? 'Add job skills to continue'
                     : matches.reason === 'no_skill_overlap'
                       ? 'No interviewers match these job skills'
-                      : 'No interviewers for this search'
+                      : matches.reason === 'no_open_slots'
+                        ? 'No available interviewers right now'
+                        : 'No interviewers for this search'
                 }
                 body={
                   matches.reason === 'no_job_skills'
                     ? "We couldn't identify interview skills from this posting. Add the required skills manually to continue."
                     : matches.reason === 'no_skill_overlap'
                       ? 'None of our interviewers list skills that overlap this job. Edit the job skills above (e.g. TypeScript, Machine Learning) or try Browse in Find Interviewer.'
-                      : 'No interviewers matched this search. Try a different name or skill keyword.'
+                      : matches.reason === 'no_open_slots'
+                        ? 'Interviewers share these job skills, but none have an open time in the next four weeks. Check again later.'
+                        : 'No interviewers matched this search. Try a different name or skill keyword.'
                 }
               />
             </div>

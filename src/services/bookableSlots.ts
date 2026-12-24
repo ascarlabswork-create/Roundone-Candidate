@@ -1,5 +1,5 @@
 import { isoDateInZone } from '../availability/timezone.ts'
-import { dateInPreferredRange } from '../lib/dates.ts'
+import { dateInPreferredRange, preferredRangeEnd } from '../lib/dates.ts'
 
 export const BOOKABLE_WINDOW_DAYS = 14
 const MS_PER_DAY = 24 * 60 * 60 * 1000
@@ -49,6 +49,7 @@ export function parseBookableSlotRows(data: unknown): UtcBookableSlot[] {
     const endsAtUtc = toUtcIso(row.ends_at)
     if (!startsAtUtc || !endsAtUtc) continue
     if (new Date(endsAtUtc).getTime() <= new Date(startsAtUtc).getTime()) continue
+    if (new Date(startsAtUtc).getTime() <= Date.now()) continue
     slots.push({ startsAtUtc, endsAtUtc })
   }
   return slots.sort((a, b) => (a.startsAtUtc < b.startsAtUtc ? -1 : a.startsAtUtc > b.startsAtUtc ? 1 : 0))
@@ -75,15 +76,18 @@ export function findSlot(
 
 /**
  * Hide slots outside the candidate's saved date range.
- * Does not change interviewer availability. An empty start date leaves the list unchanged.
+ * Does not change interviewer availability. An empty start date, or a range that is
+ * already over, leaves the list unchanged (matches enforce_booking_preferred_dates).
  */
 export function filterSlotsByPreferredRange(
   slots: UtcBookableSlot[],
   timeZone: string,
   startDate?: string | null,
   endDate?: string | null,
+  now = new Date(),
 ): UtcBookableSlot[] {
   if (!startDate) return slots
+  if (preferredRangeEnd(startDate, endDate) < isoDateInZone(now, timeZone)) return slots
   return slots.filter((slot) =>
     dateInPreferredRange(isoDateInZone(new Date(slot.startsAtUtc), timeZone), startDate, endDate),
   )
