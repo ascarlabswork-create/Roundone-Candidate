@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BookOpen, History, LoaderCircle, Mic, Sparkles, Target, Timer, TrendingUp } from 'lucide-react'
 import { Button } from '../components/ui/Button.tsx'
-import { Badge, Card, ErrorState, FieldLabel, PageHeader, SelectInput, TextArea, TextInput } from '../components/ui/primitives.tsx'
+import { Badge, Card, ErrorState, FieldLabel, PageHeader, SelectInput, Skeleton, TextArea, TextInput } from '../components/ui/primitives.tsx'
 import { getPracticeProgress } from '../services/practiceProgress.ts'
 import {
   DRILL_DIFFICULTIES,
@@ -243,7 +243,7 @@ function DrillFlow({ subject, skill, interviewType }: { subject: string; skill: 
     })
     setGenerating(false)
     if (!drill) {
-      setError(`We couldn't generate a ${subject} drill right now. No placeholder questions were used — please try again.`)
+      setError(`We couldn't generate a drill for ${subject} right now. No placeholder questions were used — please try again.`)
       return
     }
     const next = freshPractice(drill)
@@ -359,7 +359,7 @@ function PracticeHub() {
 
   const skillCards = useMemo(() => buildSkillDrillCards(profile?.skills ?? []), [profile])
   const catalogTypes = useMemo<InterviewType[]>(
-    () => (skillCards.length > 0 ? [] : rankInterviewTypes(profile?.preferredType)),
+    () => (!profile || skillCards.length > 0 ? [] : rankInterviewTypes(profile.preferredType)),
     [profile, skillCards.length],
   )
 
@@ -454,11 +454,16 @@ function PracticeHub() {
             <h2 className="text-lg font-semibold text-navy-950">Timed drills</h2>
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            {hasSkills
-              ? 'Every skill gets its own AI-generated drill — coding, concepts, scenarios, or behavioral, whichever fits.'
-              : 'Fast reps by interview type, generated fresh each time with a scoring rubric.'}
+            {!profile
+              ? 'Loading drills for your skills…'
+              : hasSkills
+                ? 'Every skill gets its own AI-generated drill — coding, concepts, scenarios, or behavioral, whichever fits.'
+                : 'Fast reps by interview type, generated fresh each time with a scoring rubric.'}
           </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2" aria-busy={!profile}>
+            {!profile
+              ? [0, 1].map((slot) => <Skeleton key={slot} className="h-40 rounded-xl" />)
+              : null}
             {tiles.map((tile) => {
               const saved = readSavedPractice(drillStorageKey(tile.title))
               const inProgress = Boolean(saved?.started && !saved.done)
