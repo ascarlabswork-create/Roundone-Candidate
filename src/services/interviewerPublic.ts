@@ -1,6 +1,8 @@
 import { supabase } from '../lib/supabase.ts'
 import { asRecord, readBoolean, readNullableString, readNumber, readString } from '../lib/rows.ts'
 import { isUuid } from '../lib/uuid.ts'
+import { resolveMatchingCandidateSkills } from '../matching/candidateSkills.ts'
+import { matchInterviewersBySkills, type SkillMatchRpcRow } from './skillMatch.ts'
 
 export const PUBLIC_DIRECTORY_SELECT =
   'interviewer_profile_id, full_name, avatar_url, headline, bio, current_role, company, experience_years, timezone, languages, list_price_paise, currency, is_online, rating_avg, review_count, completed_interviews_count, identity_verified, employment_verified, linkedin_verified, public_code'
@@ -121,6 +123,44 @@ function mapPublicService(value: unknown): PublicInterviewerService | null {
   }
 }
 
+function publicInterviewerFromSkillMatch(row: SkillMatchRpcRow): PublicInterviewer {
+  return {
+    id: row.interviewerProfileId,
+    name: row.fullName,
+    photo: row.avatarUrl,
+    headline: row.headline,
+    bio: row.bio,
+    currentRole: row.currentRole,
+    company: row.company,
+    publicCode: row.publicCode,
+    experienceYears: row.experienceYears,
+    timezone: row.timezone.trim() || 'Asia/Kolkata',
+    languages: row.languages,
+    listPricePaise: row.listPricePaise,
+    currency: row.currency || 'INR',
+    isOnline: row.isOnline,
+    ratingAvg: row.ratingAvg,
+    reviewCount: row.reviewCount,
+    completedInterviews: row.completedInterviewsCount,
+    identityVerified: false,
+    employmentVerified: false,
+    linkedinVerified: false,
+  }
+}
+
+async function interviewerFromSkillMatch(interviewerProfileId: string): Promise<PublicInterviewer | null> {
+  try {
+    const skills = await resolveMatchingCandidateSkills([])
+    if (skills.length === 0) return null
+    const rows = await matchInterviewersBySkills(skills)
+    const row = rows.find((item) => item.interviewerProfileId === interviewerProfileId)
+    return row ? publicInterviewerFromSkillMatch(row) : null
+  } catch (error) {
+    console.error('skill-match booking fallback failed', interviewerProfileId, error)
+    return null
+  }
+}
+
 export async function getPublicInterviewer(interviewerProfileId: string): Promise<PublicInterviewer | null> {
   if (!isUuid(interviewerProfileId)) return null
   const { data, error } = await supabase
@@ -129,7 +169,9 @@ export async function getPublicInterviewer(interviewerProfileId: string): Promis
     .eq('interviewer_profile_id', interviewerProfileId)
     .maybeSingle()
   fail(error)
-  return mapPublicInterviewer(data)
+  const fromDirectory = mapPublicInterviewer(data)
+  if (fromDirectory) return fromDirectory
+  return interviewerFromSkillMatch(interviewerProfileId)
 }
 
 export async function getPublicInterviewerService(serviceId: string): Promise<PublicInterviewerService | null> {

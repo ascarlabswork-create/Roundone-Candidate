@@ -1,5 +1,5 @@
 import type { MatchingPreferences } from '../types.ts'
-import { getPublicBookingContext, listPublicServicesFor } from '../services/interviewerPublic.ts'
+import { listPublicServicesFor } from '../services/interviewerPublic.ts'
 import { resolveMatchingCandidateSkills } from './candidateSkills.ts'
 import { applyPublicServices, type MatchingCatalogPerson } from './catalog.ts'
 import type { MatchResult } from '../types.ts'
@@ -95,9 +95,6 @@ export async function enrichRecommendedBooking(
   const booking = await Promise.all(
     recommended.map(async (item) => {
       try {
-        // Same load path as Book — hide anyone the booking page cannot open.
-        const context = await getPublicBookingContext(item.interviewer.id)
-        if (!context.interviewer) return 'no_availability' as BookingReadiness
         return await describeBookingReadiness(item.interviewer, prefs, displayTimezone)
       } catch (error) {
         console.error('booking readiness failed', item.interviewer.id, error)
