@@ -6,12 +6,15 @@ import {
 } from '../data/catalogs.ts'
 import { NormalizationSuggestions } from '../components/matching/NormalizationSuggestions.tsx'
 import { Button } from '../components/ui/Button.tsx'
+import { SalaryRangePicker } from '../components/ui/SalaryRangePicker.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import { Chip, FieldLabel, PageHeader, SelectInput, TextInput } from '../components/ui/primitives.tsx'
 import { preferredDateRangeError } from '../lib/dates.ts'
 import { isCanonicalSkillDuplicate, uniqueCandidateSkillWording } from '../matching/skills.ts'
 import { toNormalizationInput, type NormalizationPatch } from '../matching/normalizeModel.ts'
+import { salaryRangeById, salaryRangeFromPaise } from '../data/salaryRanges.ts'
 import {
+  getCandidatePreferencesIfPresent,
   getCandidateSkills,
   updateCandidatePreferences,
   updateCandidateSkills,
@@ -57,7 +60,9 @@ export function FindPage() {
 
   const [form, setForm] = useState<MatchingPreferences>(initial)
   const [skillDraft, setSkillDraft] = useState('')
+  const [salaryRangeId, setSalaryRangeId] = useState('')
   const [dateError, setDateError] = useState<string | null>(null)
+  const [salaryError, setSalaryError] = useState<string | null>(null)
   const [optionalOpen, setOptionalOpen] = useState(() =>
     Boolean(initial.targetCompany || initial.naturalLanguageQuery?.trim()),
   )
@@ -105,6 +110,22 @@ export function FindPage() {
   }, [initial])
 
   useEffect(() => {
+    let cancelled = false
+    void getCandidatePreferencesIfPresent()
+      .then((prefs) => {
+        if (cancelled || salaryRangeId) return
+        const saved = salaryRangeFromPaise(prefs?.budget_max_paise)
+        if (saved) setSalaryRangeId(saved.id)
+      })
+      .catch(() => {
+        // Find still works if saved CTC cannot be loaded.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
     return () => window.clearTimeout(intentTimer.current)
   }, [])
 
@@ -116,6 +137,12 @@ export function FindPage() {
       return
     }
     setDateError(null)
+    const salary = salaryRangeById(salaryRangeId)
+    if (!salary) {
+      setSalaryError('Select a salary package range.')
+      return
+    }
+    setSalaryError(null)
     const skills = uniqueCandidateSkillWording(form.skills)
     const next = {
       ...form,
@@ -135,6 +162,7 @@ export function FindPage() {
         preferredDate: form.preferredDate || null,
         preferredDateEnd: form.preferredDateEnd || null,
         preferredTimeWindow: form.preferredTime || null,
+        budgetMaxPaise: salary.maxPaise,
       }),
       // Merge Find skills into the profile — never replace the full skill list with this search only.
       skills.length > 0
@@ -199,6 +227,18 @@ export function FindPage() {
               </Chip>
             ))}
           </div>
+        </div>
+
+        <div>
+          <SalaryRangePicker
+            name="find-salary-package"
+            value={salaryRangeId}
+            onChange={(id) => {
+              setSalaryError(null)
+              setSalaryRangeId(id)
+            }}
+          />
+          {salaryError ? <p className="mt-2 text-sm text-red-700">{salaryError}</p> : null}
         </div>
 
         <div className="space-y-4">
