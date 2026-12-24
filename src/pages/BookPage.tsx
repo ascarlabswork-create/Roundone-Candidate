@@ -7,6 +7,7 @@ import {
   isoDateInZone,
 } from '../availability/index.ts'
 import { Button } from '../components/ui/Button.tsx'
+import { SalaryRangePicker } from '../components/ui/SalaryRangePicker.tsx'
 import { Card, EmptyState, ErrorState, Skeleton } from '../components/ui/primitives.tsx'
 import { Avatar, VerifiedBadge } from '../components/ui/identity.tsx'
 import { candidateDisplayTimezone, formatTimezoneLabel } from '../lib/candidateTimezone.ts'
@@ -33,7 +34,8 @@ import {
   type PublicInterviewer,
   type PublicInterviewerService,
 } from '../services/interviewerPublic.ts'
-import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.ts'
+import { salaryRangeById, salaryRangeFromPaise } from '../data/salaryRanges.ts'
+import { getCandidatePreferencesIfPresent, updateCandidatePreferences } from '../services/candidateProfile.ts'
 import { filterSlotsByPreferredRange } from '../services/bookableSlots.ts'
 import { useBookingDraft } from '../state/booking.tsx'
 import { useMatching } from '../state/matching.tsx'
@@ -108,6 +110,7 @@ export function BookPage() {
   const [retryNonce, setRetryNonce] = useState(0)
   const [pageNonce, setPageNonce] = useState(0)
   const [rechecking, setRechecking] = useState(false)
+  const [salaryRangeId, setSalaryRangeId] = useState('')
   const creatingRef = useRef(false)
 
   const requestedStep = Number(params.get('step') ?? '1')
@@ -214,6 +217,12 @@ export function BookPage() {
   }, [availabilityKey, canLoadSlots, interviewerId, service?.id, step, windowIndex, retryNonce])
 
   const preferenceState = useAsync(() => getCandidatePreferencesIfPresent(), [])
+
+  useEffect(() => {
+    if (preferenceState.status !== 'success' || salaryRangeId) return
+    const saved = salaryRangeFromPaise(preferenceState.data?.budget_max_paise)
+    if (saved) setSalaryRangeId(saved.id)
+  }, [preferenceState.data?.budget_max_paise, preferenceState.status, salaryRangeId])
   const availabilityReady =
     availabilityState.status === 'success' &&
     canLoadSlots &&
@@ -327,6 +336,12 @@ export function BookPage() {
       return
     }
 
+    const salary = salaryRangeById(salaryRangeId)
+    if (!salary) {
+      setError('Select a salary package range for this job.')
+      return
+    }
+
     const interviewerProfileId =
       draft.interviewerProfileId || service?.interviewerProfileId || draft.interviewerId || interviewerId
     const displayZone = draft.displayTimezone || displayTimeZone
@@ -375,6 +390,11 @@ export function BookPage() {
         }
       }
 
+      try {
+        await updateCandidatePreferences({ budgetMaxPaise: salary.maxPaise })
+      } catch (prefError) {
+        console.error('saving salary package failed', prefError)
+      }
       const booking = await createBooking(input)
       updateDraft({
         createdBookingId: booking.id,
@@ -660,6 +680,18 @@ export function BookPage() {
                 </div>
               </dl>
 
+              <div className="mt-6">
+                <SalaryRangePicker
+                  name="booking-salary-package"
+                  value={salaryRangeId}
+                  onChange={(id) => {
+                    setError('')
+                    setSalaryRangeId(id)
+                  }}
+                  disabled={creating}
+                />
+              </div>
+
               <div className="mt-6 space-y-2 rounded-lg bg-slate-50 p-4 text-sm">
                 <div className="flex justify-between">
                   <span>Listed session fee</span>
@@ -681,7 +713,7 @@ export function BookPage() {
                 </Button>
                 <Button
                   className="flex-1"
-                  disabled={!canLoadSlots || !selectedSlot || creating || status === 'loading'}
+                  disabled={!canLoadSlots || !selectedSlot || creating || status === 'loading' || !salaryRangeId}
                   onClick={() => void confirmBooking()}
                 >
                   {creating ? 'Holding slot…' : status === 'authenticated' ? 'Confirm booking' : 'Sign in to confirm'}

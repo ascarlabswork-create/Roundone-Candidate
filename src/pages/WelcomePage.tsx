@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../components/ui/Button.tsx'
+import { SalaryRangePicker } from '../components/ui/SalaryRangePicker.tsx'
 import { RoleSuggestInput } from '../components/ui/RoleSuggestInput.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
 import { Card, FieldLabel } from '../components/ui/primitives.tsx'
 import { TARGET_ROLES } from '../data/catalogs.ts'
+import { salaryRangeById, salaryRangeFromPaise } from '../data/salaryRanges.ts'
 import { markIntentReady } from '../lib/intentReady.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { extractSkillsFromResumeText } from '../resume/extractResumeSkills.ts'
 import { extractResumeText } from '../resume/resumeText.ts'
 import {
+  getCandidatePreferencesIfPresent,
   getCandidateProfile,
   getCandidateSkills,
   updateCandidatePreferences,
@@ -82,12 +85,17 @@ export function WelcomePage() {
   const [roleDraft, setRoleDraft] = useState('')
   const [skills, setSkills] = useState<string[]>([])
   const [skillDraft, setSkillDraft] = useState('')
+  const [salaryRangeId, setSalaryRangeId] = useState('')
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
       try {
-        const [account, savedSkills] = await Promise.all([getCandidateProfile(), getCandidateSkills()])
+        const [account, savedSkills, prefs] = await Promise.all([
+          getCandidateProfile(),
+          getCandidateSkills(),
+          getCandidatePreferencesIfPresent(),
+        ])
         if (cancelled) return
         const savedRoles = parseStoredRoles(account.candidate.target_role ?? '')
         const saved = dedupeSkills(savedSkills)
@@ -98,6 +106,7 @@ export function WelcomePage() {
         }
         setRoles(savedRoles)
         setSkills(saved)
+        setSalaryRangeId(salaryRangeFromPaise(prefs?.budget_max_paise)?.id ?? '')
       } catch (caught) {
         if (!cancelled) setError(caught instanceof Error ? caught.message : 'Could not load your profile.')
       } finally {
@@ -175,6 +184,11 @@ export function WelcomePage() {
       setError('Add at least one skill.')
       return
     }
+    const salary = salaryRangeById(salaryRangeId)
+    if (!salary) {
+      setError('Select a salary package range.')
+      return
+    }
     const primaryRole = nextRoles[0]!
     const storedRoles = formatStoredRoles(nextRoles)
     setSaving(true)
@@ -182,7 +196,7 @@ export function WelcomePage() {
       await Promise.all([
         updateCandidateProfile({ targetRole: storedRoles, headline: primaryRole }),
         updateCandidateSkills(nextSkills),
-        updateCandidatePreferences({ skills: nextSkills }),
+        updateCandidatePreferences({ skills: nextSkills, budgetMaxPaise: salary.maxPaise }),
       ])
       setPreferences({
         targetRole: primaryRole,
@@ -193,7 +207,7 @@ export function WelcomePage() {
         preferredDate: '',
         preferredDateEnd: '',
         preferredTime: '',
-        budget: 0,
+        budget: salary.maxPaise,
         language: '',
         naturalLanguageQuery: '',
       })
@@ -240,7 +254,7 @@ export function WelcomePage() {
           What are you preparing for?
         </h1>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-          Pick one or more roles, then add skills. You can change this later from your profile.
+          Pick roles, skills, and the salary package for the job you are targeting. You can change this later.
         </p>
         <p className="mt-3 inline-flex items-center gap-2 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1 text-[11px] font-medium text-slate-600 shadow-sm backdrop-blur">
           <span className="h-1.5 w-1.5 rounded-full bg-coral-600" />
@@ -418,6 +432,10 @@ export function WelcomePage() {
                 ) : null}
               </div>
             </fieldset>
+
+            <div className="welcome-rise" style={{ animationDelay: '200ms' }}>
+              <SalaryRangePicker value={salaryRangeId} onChange={setSalaryRangeId} disabled={saving} />
+            </div>
 
             {error ? <p className="text-sm text-red-700">{error}</p> : null}
 
