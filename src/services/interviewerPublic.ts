@@ -68,10 +68,10 @@ function readStringList(row: Record<string, unknown>, key: string) {
 function mapPublicInterviewer(value: unknown): PublicInterviewer | null {
   const row = asRecord(value)
   if (!row) return null
-  const id = readString(row, 'interviewer_profile_id')
-  const name = readString(row, 'full_name')
-  const timezone = readString(row, 'timezone')
-  if (!id || !name || !timezone) return null
+  const id = readString(row, 'interviewer_profile_id')?.trim()
+  const name = readString(row, 'full_name')?.trim() || 'Interviewer'
+  const timezone = readString(row, 'timezone')?.trim() || 'Asia/Kolkata'
+  if (!id) return null
   return {
     id,
     name,
