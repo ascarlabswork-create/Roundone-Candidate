@@ -1,30 +1,27 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { BookOpen, History, Mic, Sparkles, Target, Timer, TrendingUp } from 'lucide-react'
+import { BookOpen, History, LoaderCircle, Mic, Sparkles, Target, Timer, TrendingUp } from 'lucide-react'
 import { Button } from '../components/ui/Button.tsx'
-import { Badge, Card, PageHeader, TextArea } from '../components/ui/primitives.tsx'
+import { Badge, Card, ErrorState, FieldLabel, PageHeader, SelectInput, TextArea, TextInput } from '../components/ui/primitives.tsx'
 import { getPracticeProgress } from '../services/practiceProgress.ts'
 import {
-  PRACTICE_DRILLS,
+  DRILL_DIFFICULTIES,
   coverageForAnswer,
   isAttemptedAnswer,
   practiceTypeFromSlug,
-  practiceTypeSlug,
   starterForLanguage,
+  type DrillDifficulty,
   type PracticeDrill,
   type PracticeQuestion,
 } from '../data/practiceDrills.ts'
-import {
-  DrillAnswerWorkspace,
-  initialCodingLanguage,
-} from '../components/practice/DrillAnswerWorkspace.tsx'
+import { CodeReviewPanel, DrillAnswerWorkspace } from '../components/practice/DrillAnswerWorkspace.tsx'
 import type { CodingLanguage } from '../practice/codingLanguages.ts'
+import { languageLabel } from '../practice/codingLanguages.ts'
 import type { InterviewType } from '../data/catalogs.ts'
-import {
-  buildSkillDrillCards,
-  personalizePracticeDrill,
-  rankInterviewTypesForSkills,
-} from '../practice/personalizeDrills.ts'
+import { buildSkillDrillCards, drillPath, rankInterviewTypes } from '../practice/personalizeDrills.ts'
+import { drillHasCoding, drillStorageKey, type CodeReview } from '../practice/drillSpec.ts'
+import { requestCodeReview, requestPracticeDrill, requestPracticeFeedback } from '../practice/aiAssist.ts'
+import { difficultyFromCandidateLevel, type PracticeAiFeedback } from '../practice/aiModel.ts'
 import {
   getCandidatePreferencesIfPresent,
   getCandidateProfile,
@@ -36,6 +33,7 @@ type PracticeProfile = {
   skills: string[]
   targetRole: string
   preferredType: string | null
+  difficulty: DrillDifficulty
 }
 
 type SessionAnswer = {
@@ -45,9 +43,11 @@ type SessionAnswer = {
   missed: string[]
 }
 
+type ReviewEntry = { code: string; review: CodeReview }
+
 type SavedPractice = {
-  version: 1
-  type: string
+  version: 2
+  drill: PracticeDrill
   started: boolean
   done: boolean
   index: number
@@ -55,14 +55,26 @@ type SavedPractice = {
   notes: string
   checked: string[]
   answers: Record<string, string>
-  languages?: Record<string, CodingLanguage>
-  structured?: Record<string, Record<string, string>>
+  languages: Record<string, CodingLanguage>
+  structured: Record<string, Record<string, string>>
   recap: SessionAnswer[]
+  reviews: Record<string, ReviewEntry>
+  feedback: Record<string, PracticeAiFeedback>
   endsAt: number | null
 }
 
-function storageKey(type: string) {
-  return `roundone.practice.${type}`
+const DIFFICULTY_LABELS: Record<DrillDifficulty, string> = {
+  beginner: 'Beginner',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
+}
+
+const KIND_LABELS: Record<PracticeQuestion['kind'], string> = {
+  coding: 'Coding',
+  conceptual: 'Conceptual',
+  scenario: 'Scenario',
+  behavioral: 'Behavioral',
+  design: 'Design',
 }
 
 function formatClock(totalSeconds: number) {
@@ -72,14 +84,42 @@ function formatClock(totalSeconds: number) {
   return `${mm}:${ss}`
 }
 
-function emptyAnswers(drill: PracticeDrill, language: CodingLanguage): Record<string, string> {
+function emptyLanguages(drill: PracticeDrill): Record<string, CodingLanguage> {
   return Object.fromEntries(
-    drill.questions.map((question) => [question.id, starterForLanguage(question, language)]),
+    drill.questions.filter((question) => question.languages.length > 0).map((question) => [question.id, question.languages[0]]),
   )
 }
 
-function emptyLanguages(drill: PracticeDrill, language: CodingLanguage): Record<string, CodingLanguage> {
-  return Object.fromEntries(drill.questions.map((question) => [question.id, language]))
+function emptyAnswers(drill: PracticeDrill): Record<string, string> {
+  const languages = emptyLanguages(drill)
+  return Object.fromEntries(
+    drill.questions.map((question) => [question.id, languages[question.id] ? starterForLanguage(question, languages[question.id]) : '']),
+  )
+}
+
+function freshPractice(drill: PracticeDrill): SavedPractice {
+  return {
+    version: 2,
+    drill,
+    started: false,
+    done: false,
+    index: 0,
+    revealed: false,
+    notes: '',
+    checked: [],
+    answers: emptyAnswers(drill),
+    languages: emptyLanguages(drill),
+    structured: {},
+    recap: [],
+    reviews: {},
+    feedback: {},
+    endsAt: null,
+  }
+}
+
+function readSavedPractice(key: string): SavedPractice | null {
+  const saved = readSessionJson<SavedPractice | null>(key, null)
+  return saved?.version === 2 && saved.drill?.questions?.length ? saved : null
 }
 
 function secondsLeft(endsAt: number | null) {
@@ -92,18 +132,26 @@ function scoredAnswer(item: PracticeQuestion, text: string): SessionAnswer {
   return { questionId: item.id, text, covered: points.covered, missed: points.missed }
 }
 
+function feedbackQuestionType(kind: PracticeQuestion['kind']) {
+  if (kind === 'behavioral') return 'behavioral' as const
+  if (kind === 'design') return 'system_design' as const
+  return 'technical' as const
+}
+
 export function PracticePage() {
   const { type: typeSlug } = useParams()
-  const selectedType = practiceTypeFromSlug(typeSlug)
+  const [params] = useSearchParams()
 
-  if (typeSlug === 'mock') {
-    return <Navigate to="/candidate/practice/mock" replace />
-  }
-  if (typeSlug === 'history') {
-    return <Navigate to="/candidate/practice/history" replace />
-  }
+  if (typeSlug === 'mock') return <Navigate to="/candidate/practice/mock" replace />
+  if (typeSlug === 'history') return <Navigate to="/candidate/practice/history" replace />
+  if (typeSlug === 'drill') return <DrillLoader />
 
-  if (typeSlug && !selectedType) {
+  if (typeSlug) {
+    const legacyType = practiceTypeFromSlug(typeSlug)
+    if (legacyType) {
+      const skill = (params.get('skill') ?? '').trim()
+      return <Navigate to={drillPath(skill ? { skill } : { interviewType: legacyType })} replace />
+    }
     return (
       <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <PageHeader title="Practice session not found" subtitle="Pick a drill from AI Practice to start a timed session." />
@@ -116,9 +164,7 @@ export function PracticePage() {
     )
   }
 
-  if (!selectedType) return <PracticeHub />
-
-  return <PracticeSessionLoader type={selectedType} />
+  return <PracticeHub />
 }
 
 async function loadPracticeProfile(): Promise<PracticeProfile> {
@@ -134,6 +180,7 @@ async function loadPracticeProfile(): Promise<PracticeProfile> {
     skills: mergedSkills,
     targetRole: (account.candidate.target_role ?? '').trim(),
     preferredType: preferences?.interview_type?.trim() || null,
+    difficulty: difficultyFromCandidateLevel(account.candidate.candidate_level ?? ''),
   }
 }
 
@@ -146,44 +193,142 @@ function mockInterviewPath(profile: PracticeProfile | null) {
   return `/candidate/practice/mock?${params.toString()}`
 }
 
-function PracticeSessionLoader({ type }: { type: InterviewType }) {
+function DrillLoader() {
   const [params] = useSearchParams()
-  const focusSkill = (params.get('skill') ?? '').trim()
-  const [drill, setDrill] = useState<PracticeDrill | null>(null)
+  const skill = (params.get('skill') ?? '').trim().slice(0, 60)
+  const interviewType = (params.get('type') ?? '').trim().slice(0, 60)
+  const subject = skill || interviewType
+  if (!subject) return <Navigate to="/candidate/practice" replace />
+  return <DrillFlow key={subject} subject={subject} skill={skill} interviewType={interviewType} />
+}
+
+function DrillFlow({ subject, skill, interviewType }: { subject: string; skill: string; interviewType: string }) {
+  const navigate = useNavigate()
+  const storageKey = drillStorageKey(subject)
+  const [saved, setSaved] = useState<SavedPractice | null>(() => readSavedPractice(storageKey))
+  const [profile, setProfile] = useState<PracticeProfile | null>(null)
+  const [topic, setTopic] = useState(() => saved?.drill.topic ?? '')
+  const [difficulty, setDifficulty] = useState<DrillDifficulty | null>(() => saved?.drill.difficulty ?? null)
+  const [generating, setGenerating] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [showSetup, setShowSetup] = useState(() => !saved)
 
   useEffect(() => {
     let cancelled = false
     void loadPracticeProfile()
-      .then((profile) => {
-        if (cancelled) return
-        const skills = focusSkill
-          ? [focusSkill, ...profile.skills.filter((s) => s.toLowerCase() !== focusSkill.toLowerCase())]
-          : profile.skills
-        setDrill(personalizePracticeDrill(type, skills, profile.targetRole))
+      .then((next) => {
+        if (!cancelled) setProfile(next)
       })
       .catch(() => {
-        if (!cancelled) {
-          setDrill(
-            focusSkill
-              ? personalizePracticeDrill(type, [focusSkill], '')
-              : personalizePracticeDrill(type, [], ''),
-          )
-        }
+        if (!cancelled) setProfile({ skills: [], targetRole: '', preferredType: null, difficulty: 'intermediate' })
       })
     return () => {
       cancelled = true
     }
-  }, [type, focusSkill])
+  }, [])
 
-  if (!drill) {
+  const chosenDifficulty = difficulty ?? profile?.difficulty ?? 'intermediate'
+
+  async function generate() {
+    setGenerating(true)
+    setError(null)
+    const previous = saved?.drill.questions.map((question) => question.prompt) ?? []
+    const drill = await requestPracticeDrill({
+      skill: skill || interviewType,
+      interviewType,
+      topic,
+      targetRole: profile?.targetRole ?? '',
+      difficulty: chosenDifficulty,
+      excludeQuestions: previous,
+    })
+    setGenerating(false)
+    if (!drill) {
+      setError(`We couldn't generate a ${subject} drill right now. No placeholder questions were used — please try again.`)
+      return
+    }
+    const next = freshPractice(drill)
+    writeSessionJson(storageKey, next)
+    setSaved(next)
+    setShowSetup(false)
+  }
+
+  if (saved && !showSetup && !generating) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
-        <PageHeader title="Preparing your drill" subtitle="Loading questions matched to your skills…" />
-      </div>
+      <PracticeSession
+        key={saved.drill.questions.map((question) => question.id + question.title).join('|')}
+        initial={saved}
+        storageKey={storageKey}
+        onNewDrill={() => {
+          removeSession(storageKey)
+          setShowSetup(true)
+        }}
+      />
     )
   }
 
-  return <PracticeSession key={`${type}-${focusSkill}-${drill.summary}`} drill={drill} />
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+      <button type="button" className="text-sm font-medium text-coral-700" onClick={() => navigate('/candidate/practice')}>
+        ← All drills
+      </button>
+      <PageHeader
+        title={`${subject} drill`}
+        subtitle="Questions, format, languages, and the scoring rubric are generated for this skill."
+      />
+      <Card className="mt-8 p-6">
+        <form
+          className="space-y-5"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!generating) void generate()
+          }}
+        >
+          <div>
+            <FieldLabel htmlFor="drill-topic">Topic (optional)</FieldLabel>
+            <TextInput
+              id="drill-topic"
+              value={topic}
+              maxLength={120}
+              disabled={generating}
+              placeholder={`A specific area of ${subject} to focus on`}
+              onChange={(event) => setTopic(event.target.value)}
+            />
+            <p className="mt-1 text-xs text-slate-500">Leave blank for a balanced mix across {subject}.</p>
+          </div>
+          <div className="max-w-xs">
+            <FieldLabel htmlFor="drill-difficulty">Difficulty</FieldLabel>
+            <SelectInput
+              id="drill-difficulty"
+              value={chosenDifficulty}
+              disabled={generating}
+              onChange={(event) => setDifficulty(event.target.value as DrillDifficulty)}
+            >
+              {DRILL_DIFFICULTIES.map((level) => (
+                <option key={level} value={level}>
+                  {DIFFICULTY_LABELS[level]}
+                </option>
+              ))}
+            </SelectInput>
+          </div>
+          {error ? <ErrorState title="Drill not generated" body={error} onRetry={() => void generate()} /> : null}
+          <div className="flex flex-wrap gap-3">
+            <Button type="submit" disabled={generating || !profile}>
+              {generating ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
+              {generating ? 'Generating drill…' : 'Generate drill'}
+            </Button>
+            {saved ? (
+              <Button type="button" variant="outline" disabled={generating} onClick={() => setShowSetup(false)}>
+                Back to current drill
+              </Button>
+            ) : null}
+          </div>
+          {generating ? (
+            <p className="text-sm text-slate-500">This usually takes 5–15 seconds.</p>
+          ) : null}
+        </form>
+      </Card>
+    </div>
+  )
 }
 
 function PracticeHub() {
@@ -205,27 +350,18 @@ function PracticeHub() {
         if (!cancelled) setProfile(next)
       })
       .catch(() => {
-        if (!cancelled) setProfile({ skills: [], targetRole: '', preferredType: null })
+        if (!cancelled) setProfile({ skills: [], targetRole: '', preferredType: null, difficulty: 'intermediate' })
       })
     return () => {
       cancelled = true
     }
   }, [])
 
-  const skillCards = useMemo(
-    () => buildSkillDrillCards(profile?.skills ?? [], profile?.targetRole ?? ''),
-    [profile],
+  const skillCards = useMemo(() => buildSkillDrillCards(profile?.skills ?? []), [profile])
+  const catalogTypes = useMemo<InterviewType[]>(
+    () => (skillCards.length > 0 ? [] : rankInterviewTypes(profile?.preferredType)),
+    [profile, skillCards.length],
   )
-
-  const catalogTypes = useMemo(() => {
-    if (skillCards.length > 0) return [] as InterviewType[]
-    const ranked = rankInterviewTypesForSkills(profile?.skills ?? [])
-    const preferred = profile?.preferredType
-    if (!preferred) return ranked
-    const preferredMatch = ranked.find((type) => type.toLowerCase() === preferred.toLowerCase())
-    if (!preferredMatch) return ranked
-    return [preferredMatch, ...ranked.filter((type) => type !== preferredMatch)]
-  }, [profile, skillCards.length])
 
   const skillPreview = (profile?.skills ?? []).slice(0, 4)
   const hasSkills = skillPreview.length > 0
@@ -236,6 +372,10 @@ function PracticeHub() {
           progress.averageScore != null ? `${Math.round(progress.averageScore)} avg score` : 'scores building'
         }`
       : 'No scored sessions yet — your first mock takes about 15 minutes.'
+
+  const tiles = skillCards.length > 0
+    ? skillCards.map((card) => ({ key: card.key, title: card.skill, recommended: card.recommended, href: drillPath({ skill: card.skill }) }))
+    : catalogTypes.map((type) => ({ key: type, title: type, recommended: false, href: drillPath({ interviewType: type }) }))
 
   return (
     <div className="practice-arena relative isolate overflow-hidden pb-16">
@@ -265,7 +405,7 @@ function PracticeHub() {
         </p>
         {hasSkills ? (
           <p className="mt-3 text-sm text-slate-600">
-            Drills ranked for your skills:{' '}
+            Drills for your skills:{' '}
             <span className="font-medium text-navy-900">{skillPreview.join(' · ')}</span>
             {(profile?.skills.length ?? 0) > skillPreview.length ? '…' : ''}
           </p>
@@ -315,76 +455,51 @@ function PracticeHub() {
           </div>
           <p className="mt-1 text-sm text-slate-600">
             {hasSkills
-              ? 'Each drill is built from your profile skills — different users see different sets.'
-              : 'Fast reps by interview type — notes, checklist, and recap included.'}
+              ? 'Every skill gets its own AI-generated drill — coding, concepts, scenarios, or behavioral, whichever fits.'
+              : 'Fast reps by interview type, generated fresh each time with a scoring rubric.'}
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {skillCards.length > 0
-              ? skillCards.map((card) => {
-                  const saved = readSessionJson<SavedPractice | null>(storageKey(card.type), null)
-                  const inProgress = Boolean(saved?.started && !saved.done)
-                  const href = `/candidate/practice/${practiceTypeSlug(card.type)}?start=1&skill=${encodeURIComponent(card.skill)}`
-                  return (
-                    <div
-                      key={card.key}
-                      className={`practice-drill-tile flex flex-col rounded-xl border p-4 transition hover:border-coral-200 hover:bg-white ${
-                        card.recommended ? 'border-coral-200 bg-orange-50/40' : 'border-slate-100 bg-slate-50/50'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-semibold text-navy-950">{card.title}</h3>
-                        <Badge tone={inProgress || card.recommended ? 'violet' : 'blue'}>
-                          {inProgress ? 'Resume' : card.recommended ? 'For you' : `${card.drill.durationMin} min`}
-                        </Badge>
-                      </div>
-                      <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-coral-800">
-                        {card.type} · matches {card.matchLabel}
-                      </p>
-                      <p className="mt-2 flex-1 text-xs leading-5 text-slate-600 line-clamp-2">{card.drill.summary}</p>
-                      <Button
-                        className="mt-3"
-                        size="sm"
-                        fullWidth
-                        variant={inProgress || card.recommended ? 'primary' : 'outline'}
-                        onClick={() => navigate(href)}
-                      >
-                        {inProgress ? 'Resume drill' : 'Start drill'}
-                      </Button>
-                    </div>
-                  )
-                })
-              : catalogTypes.map((type) => {
-                  const drill = PRACTICE_DRILLS[type]
-                  const saved = readSessionJson<SavedPractice | null>(storageKey(type), null)
-                  const inProgress = Boolean(saved?.started && !saved.done)
-                  return (
-                    <div
-                      key={type}
-                      className="practice-drill-tile flex flex-col rounded-xl border border-slate-100 bg-slate-50/50 p-4 transition hover:border-coral-200 hover:bg-white"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-semibold text-navy-950">{type}</h3>
-                        <Badge tone={inProgress ? 'violet' : 'blue'}>
-                          {inProgress ? 'Resume' : `${drill.durationMin} min`}
-                        </Badge>
-                      </div>
-                      <p className="mt-2 flex-1 text-xs leading-5 text-slate-600 line-clamp-2">{drill.summary}</p>
-                      <Button
-                        className="mt-3"
-                        size="sm"
-                        fullWidth
-                        variant={inProgress ? 'primary' : 'outline'}
-                        onClick={() => navigate(`/candidate/practice/${practiceTypeSlug(type)}?start=1`)}
-                      >
-                        {inProgress ? 'Resume drill' : 'Start drill'}
-                      </Button>
-                    </div>
-                  )
-                })}
+            {tiles.map((tile) => {
+              const saved = readSavedPractice(drillStorageKey(tile.title))
+              const inProgress = Boolean(saved?.started && !saved.done)
+              const highlight = inProgress || tile.recommended
+              return (
+                <div
+                  key={tile.key}
+                  className={`practice-drill-tile flex flex-col rounded-xl border p-4 transition hover:border-coral-200 hover:bg-white ${
+                    tile.recommended ? 'border-coral-200 bg-orange-50/40' : 'border-slate-100 bg-slate-50/50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="font-semibold text-navy-950">{tile.title}</h3>
+                    <Badge tone={highlight ? 'violet' : 'blue'}>
+                      {inProgress ? 'Resume' : tile.recommended ? 'For you' : 'AI drill'}
+                    </Badge>
+                  </div>
+                  {saved ? (
+                    <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-coral-800">
+                      {saved.drill.category} · {DIFFICULTY_LABELS[saved.drill.difficulty]}
+                    </p>
+                  ) : null}
+                  <p className="mt-2 flex-1 text-xs leading-5 text-slate-600 line-clamp-2">
+                    {saved?.drill.summary || `Questions, format, and rubric generated for ${tile.title}.`}
+                  </p>
+                  <Button
+                    className="mt-3"
+                    size="sm"
+                    fullWidth
+                    variant={highlight ? 'primary' : 'outline'}
+                    onClick={() => navigate(tile.href)}
+                  >
+                    {inProgress ? 'Resume drill' : 'Start drill'}
+                  </Button>
+                </div>
+              )
+            })}
           </div>
           {skillCards.length > 0 ? (
             <p className="mt-3 text-xs text-slate-500">
-              Showing drills for your skills only. Add more skills on{' '}
+              Showing drills for your skills. Add more skills on{' '}
               <Link to="/candidate/welcome" className="font-medium text-coral-800 underline underline-offset-2">
                 your profile
               </Link>{' '}
@@ -433,42 +548,44 @@ function FadeIn({
   return <div className={cls}>{children}</div>
 }
 
-function PracticeSession({ drill }: { drill: PracticeDrill }) {
-  const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const autoStart = params.get('start') === '1'
-  const focusSkill = (params.get('skill') ?? '').trim()
-  const defaultLanguage = initialCodingLanguage(focusSkill)
-  const saved = readSessionJson<SavedPractice | null>(storageKey(drill.type), null)
-  const initial = saved?.version === 1 && saved.type === drill.type ? saved : null
-  const canResume = Boolean(initial?.started && !initial.done)
-  const startFresh = autoStart && !canResume
+function AiFeedbackPanel({ feedback }: { feedback: PracticeAiFeedback }) {
+  return (
+    <div className="mt-3 rounded-lg border border-violet-100 bg-white p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">AI evaluation · {feedback.score}/10</p>
+      <p className="mt-1 leading-6 text-slate-700">{feedback.summary}</p>
+      {feedback.strengths.length ? <p className="mt-1 text-emerald-700">Strengths: {feedback.strengths.join(' · ')}</p> : null}
+      {feedback.improvements.length ? <p className="mt-1 text-slate-700">Improve: {feedback.improvements.join(' · ')}</p> : null}
+    </div>
+  )
+}
 
-  const [started, setStarted] = useState(() => canResume || startFresh || Boolean(initial?.started && initial.done && !autoStart))
-  const [done, setDone] = useState(() => (startFresh ? false : Boolean(initial?.done)))
-  const [index, setIndex] = useState(() => (canResume ? (initial?.index ?? 0) : 0))
-  const [revealed, setRevealed] = useState(() => (canResume ? Boolean(initial?.revealed) : false))
-  const [notes, setNotes] = useState(() => (canResume ? (initial?.notes ?? '') : ''))
-  const [checked, setChecked] = useState<string[]>(() => (canResume ? (initial?.checked ?? []) : []))
-  const [answers, setAnswers] = useState<Record<string, string>>(
-    () => (canResume && initial?.answers ? initial.answers : emptyAnswers(drill, defaultLanguage)),
-  )
-  const [languages, setLanguages] = useState<Record<string, CodingLanguage>>(
-    () => (canResume && initial?.languages ? initial.languages : emptyLanguages(drill, defaultLanguage)),
-  )
-  const [structured, setStructured] = useState<Record<string, Record<string, string>>>(
-    () => (canResume && initial?.structured ? initial.structured : {}),
-  )
-  const [recap, setRecap] = useState<SessionAnswer[]>(() => (canResume ? (initial?.recap ?? []) : startFresh ? [] : (initial?.recap ?? [])))
-  const [endsAt, setEndsAt] = useState<number | null>(() => {
-    if (canResume && initial?.endsAt) return initial.endsAt
-    if (startFresh) return Date.now() + drill.durationMin * 60_000
-    if (initial?.done) return initial.endsAt
-    return null
-  })
-  const [remaining, setRemaining] = useState(() =>
-    initial?.done ? secondsLeft(initial.endsAt) : secondsLeft(endsAt) || drill.durationMin * 60,
-  )
+function PracticeSession({
+  initial,
+  storageKey,
+  onNewDrill,
+}: {
+  initial: SavedPractice
+  storageKey: string
+  onNewDrill: () => void
+}) {
+  const navigate = useNavigate()
+  const drill = initial.drill
+  const [started, setStarted] = useState(initial.started)
+  const [done, setDone] = useState(initial.done)
+  const [index, setIndex] = useState(initial.index)
+  const [revealed, setRevealed] = useState(initial.revealed)
+  const [notes, setNotes] = useState(initial.notes)
+  const [checked, setChecked] = useState<string[]>(initial.checked)
+  const [answers, setAnswers] = useState<Record<string, string>>(initial.answers)
+  const [languages, setLanguages] = useState<Record<string, CodingLanguage>>(initial.languages)
+  const [structured, setStructured] = useState<Record<string, Record<string, string>>>(initial.structured)
+  const [recap, setRecap] = useState<SessionAnswer[]>(initial.recap)
+  const [reviews, setReviews] = useState<Record<string, ReviewEntry>>(initial.reviews)
+  const [feedback, setFeedback] = useState<Record<string, PracticeAiFeedback>>(initial.feedback)
+  const [pending, setPending] = useState<Record<string, boolean>>({})
+  const [aiErrors, setAiErrors] = useState<Record<string, string>>({})
+  const [endsAt, setEndsAt] = useState<number | null>(initial.endsAt)
+  const [remaining, setRemaining] = useState(() => (initial.endsAt ? secondsLeft(initial.endsAt) : drill.durationMin * 60))
 
   const finishingRef = useRef(false)
   const recapRef = useRef(recap)
@@ -478,15 +595,18 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
 
   const question = drill.questions[index] ?? drill.questions[0]
   const answerText = question ? (answers[question.id] ?? '') : ''
+  const language = question ? (languages[question.id] ?? question.languages[0] ?? '') : ''
   const coverage = useMemo(
     () => (revealed && question ? coverageForAnswer(answerText, question.expectedPoints) : null),
     [answerText, question, revealed],
   )
 
-  function persist(next: Partial<SavedPractice> & Pick<SavedPractice, 'started' | 'done'>) {
+  useEffect(() => {
     const payload: SavedPractice = {
-      version: 1,
-      type: drill.type,
+      version: 2,
+      drill,
+      started,
+      done,
       index,
       revealed,
       notes,
@@ -495,11 +615,12 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
       languages,
       structured,
       recap,
+      reviews,
+      feedback,
       endsAt,
-      ...next,
     }
-    writeSessionJson(storageKey(drill.type), payload)
-  }
+    writeSessionJson(storageKey, payload)
+  }, [drill, storageKey, started, done, index, revealed, notes, checked, answers, languages, structured, recap, reviews, feedback, endsAt])
 
   function finishSession() {
     if (finishingRef.current) return
@@ -507,45 +628,30 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
     const currentRecap = recapRef.current
     const currentAnswers = answersRef.current
     const completedIds = new Set(currentRecap.map((item) => item.questionId))
-    const pending = drill.questions
+    const unsubmitted = drill.questions
       .filter((item) => !completedIds.has(item.id) && isAttemptedAnswer(item, currentAnswers[item.id] ?? ''))
       .map((item) => scoredAnswer(item, currentAnswers[item.id] ?? ''))
-    const nextRecap = [...currentRecap, ...pending]
-    setRecap(nextRecap)
+    setRecap([...currentRecap, ...unsubmitted])
     setDone(true)
-    persist({ started: true, done: true, recap: nextRecap, answers: currentAnswers })
   }
 
   function beginSession() {
-    const nextEnds = Date.now() + drill.durationMin * 60_000
-    const nextAnswers = emptyAnswers(drill, defaultLanguage)
-    const nextLanguages = emptyLanguages(drill, defaultLanguage)
     finishingRef.current = false
     setStarted(true)
     setDone(false)
     setIndex(0)
     setRevealed(false)
     setRecap([])
-    setAnswers(nextAnswers)
-    setLanguages(nextLanguages)
+    setAnswers(emptyAnswers(drill))
+    setLanguages(emptyLanguages(drill))
     setStructured({})
+    setReviews({})
+    setFeedback({})
+    setAiErrors({})
     setChecked([])
     setNotes('')
-    setEndsAt(nextEnds)
+    setEndsAt(Date.now() + drill.durationMin * 60_000)
     setRemaining(drill.durationMin * 60)
-    persist({
-      started: true,
-      done: false,
-      index: 0,
-      revealed: false,
-      notes: '',
-      checked: [],
-      answers: nextAnswers,
-      languages: nextLanguages,
-      structured: {},
-      recap: [],
-      endsAt: nextEnds,
-    })
   }
 
   useEffect(() => {
@@ -561,17 +667,55 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started, done, endsAt])
 
-  useEffect(() => {
-    if (!started) return
-    persist({ started, done, index, revealed, notes, checked, answers, languages, structured, recap, endsAt })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, done, index, revealed, notes, checked, answers, languages, structured, recap, endsAt])
+  async function reviewCode(item: PracticeQuestion, code: string, itemLanguage: CodingLanguage, executedSummary: string) {
+    const cached = reviews[item.id]
+    if (cached && cached.code === code) return cached.review
+    setPending((current) => ({ ...current, [item.id]: true }))
+    setAiErrors((current) => ({ ...current, [item.id]: '' }))
+    const review = await requestCodeReview({
+      question: item,
+      languageLabel: languageLabel(drill.languages, itemLanguage),
+      code,
+      executedSummary,
+    })
+    setPending((current) => ({ ...current, [item.id]: false }))
+    if (review) {
+      setReviews((current) => ({ ...current, [item.id]: { code, review } }))
+    } else {
+      setAiErrors((current) => ({ ...current, [item.id]: 'AI review is unavailable right now. Your rubric coverage is shown below.' }))
+    }
+    return review
+  }
+
+  async function evaluateWritten(item: PracticeQuestion, text: string) {
+    setPending((current) => ({ ...current, [item.id]: true }))
+    setAiErrors((current) => ({ ...current, [item.id]: '' }))
+    const result = await requestPracticeFeedback(
+      {
+        id: item.id,
+        question: item.prompt,
+        questionType: feedbackQuestionType(item.kind),
+        topic: drill.skill,
+        difficulty: item.difficulty,
+        expectedFocus: item.expectedPoints.map((point) => point.label),
+      },
+      text,
+    )
+    setPending((current) => ({ ...current, [item.id]: false }))
+    if (result) {
+      setFeedback((current) => ({ ...current, [item.id]: result }))
+    } else {
+      setAiErrors((current) => ({ ...current, [item.id]: 'AI evaluation is unavailable right now. Your rubric coverage is shown below.' }))
+    }
+  }
 
   function submitCurrent() {
     if (!question || !isAttemptedAnswer(question, answerText)) return
     const next = scoredAnswer(question, answerText)
     setRecap((current) => [...current.filter((item) => item.questionId !== question.id), next])
     setRevealed(true)
+    if (question.kind === 'coding') void reviewCode(question, answerText, language, '')
+    else void evaluateWritten(question, answerText)
   }
 
   function goNext() {
@@ -586,45 +730,42 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
   function skipCurrent() {
     if (!question) return
     setRecap((current) => current.filter((item) => item.questionId !== question.id))
-    if (index >= drill.questions.length - 1) {
-      finishSession()
-      return
-    }
-    setIndex((value) => value + 1)
-    setRevealed(false)
+    goNext()
   }
 
-  function resetAndExit() {
-    removeSession(storageKey(drill.type))
-    navigate('/candidate/practice')
-  }
+  const bookHumanPath = `/candidate/find?q=${encodeURIComponent(`${drill.skill} mock interview`)}`
 
   if (!started) {
+    const coding = drillHasCoding(drill)
     return (
       <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <button type="button" className="text-sm font-medium text-coral-700" onClick={() => navigate('/candidate/practice')}>
           ← All drills
         </button>
         <PageHeader
-          title={`${drill.type} practice`}
-          subtitle={`${drill.durationMin}-minute timed session · ${drill.questions.length} prompts.`}
+          title={`${drill.skill} drill`}
+          subtitle={`${drill.category} · ${DIFFICULTY_LABELS[drill.difficulty]} · ${drill.durationMin}-minute timed session · ${drill.questions.length} prompts${drill.topic ? ` · ${drill.topic}` : ''}`}
         />
         <Card className="mt-8 p-6">
-          <p className="text-sm leading-6 text-slate-600">{drill.summary}</p>
-          {drill.type === 'Coding' || drill.type === 'Data Structures & Algorithms' || drill.type === 'Frontend' ? (
+          {drill.summary ? <p className="text-sm leading-6 text-slate-600">{drill.summary}</p> : null}
+          {coding ? (
             <p className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-950">
-              Coding workspace includes language selection, Run, and Run tests (JavaScript & Python execute in-browser).
+              Languages: {drill.languages.map((item) => item.label).join(', ')}. JavaScript and Python tests run in an isolated
+              browser sandbox; every language can get an AI code review (read, not executed).
             </p>
           ) : null}
-          <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-slate-700">
+          <ul className="mt-4 space-y-2 text-sm text-slate-700">
             {drill.questions.map((item) => (
-              <li key={item.id}>{item.title}</li>
+              <li key={item.id} className="flex flex-wrap items-center gap-2">
+                <Badge tone="slate">{KIND_LABELS[item.kind]}</Badge>
+                {item.title}
+              </li>
             ))}
           </ul>
           <div className="mt-6 flex flex-wrap gap-3">
             <Button onClick={beginSession}>Start {drill.durationMin}-minute session</Button>
-            <Button variant="outline" onClick={() => navigate('/candidate/practice')}>
-              Cancel
+            <Button variant="outline" onClick={onNewDrill}>
+              Generate a different drill
             </Button>
           </div>
         </Card>
@@ -634,26 +775,34 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
 
   if (done) {
     const answered = recap.filter((item) => {
-      const q = drill.questions.find((question) => question.id === item.questionId)
+      const q = drill.questions.find((entry) => entry.id === item.questionId)
       return q ? isAttemptedAnswer(q, item.text) : Boolean(item.text.trim())
     })
     const coveredCount = recap.reduce((sum, item) => sum + item.covered.length, 0)
     const missedCount = recap.reduce((sum, item) => sum + item.missed.length, 0)
+    const aiScores = drill.questions
+      .map((item) => feedback[item.id]?.score ?? reviews[item.id]?.review.score)
+      .filter((score): score is number => typeof score === 'number')
+    const averageScore = aiScores.length ? Math.round((aiScores.reduce((a, b) => a + b, 0) / aiScores.length) * 10) / 10 : null
 
     return (
       <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <PageHeader
           title="Session recap"
-          subtitle={`${drill.type} · ${answered.length} of ${drill.questions.length} prompts answered`}
+          subtitle={`${drill.skill} · ${answered.length} of ${drill.questions.length} prompts answered`}
         />
         <Card className="mt-8 p-6">
-          <dl className="grid gap-3 text-sm sm:grid-cols-3">
+          <dl className="grid gap-3 text-sm sm:grid-cols-4">
             <div>
               <dt className="text-slate-500">Time left</dt>
               <dd className="font-semibold text-navy-950">{formatClock(remaining)}</dd>
             </div>
             <div>
-              <dt className="text-slate-500">Points you hit</dt>
+              <dt className="text-slate-500">AI score</dt>
+              <dd className="font-semibold text-violet-700">{averageScore != null ? `${averageScore}/10` : '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Rubric points hit</dt>
               <dd className="font-semibold text-emerald-700">{coveredCount}</dd>
             </div>
             <div>
@@ -665,24 +814,38 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
             {drill.questions.map((item) => {
               const result = recap.find((entry) => entry.questionId === item.id)
               const attempted = result ? isAttemptedAnswer(item, result.text) : false
+              const review = reviews[item.id]?.review
               return (
-                <div key={item.id} className="rounded-lg border border-slate-200 p-4">
-                  <h2 className="font-semibold text-navy-950">{item.title}</h2>
+                <div key={item.id} className="rounded-lg border border-slate-200 p-4 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone="slate">{KIND_LABELS[item.kind]}</Badge>
+                    <h2 className="font-semibold text-navy-950">{item.title}</h2>
+                  </div>
                   {attempted ? (
-                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{result?.text}</p>
+                    <p className={`mt-2 whitespace-pre-wrap text-slate-700 ${item.kind === 'coding' ? 'font-mono text-[12px]' : ''}`}>
+                      {result?.text}
+                    </p>
                   ) : (
-                    <p className="mt-2 text-sm text-slate-500">Skipped</p>
+                    <p className="mt-2 text-slate-500">Skipped</p>
                   )}
+                  {attempted && feedback[item.id] ? <AiFeedbackPanel feedback={feedback[item.id]} /> : null}
+                  {attempted && review ? (
+                    <div className="mt-3">
+                      <CodeReviewPanel review={review} />
+                    </div>
+                  ) : null}
                   {attempted && result?.covered.length ? (
-                    <p className="mt-3 text-sm text-emerald-700">Covered: {result.covered.join(' · ')}</p>
+                    <p className="mt-3 text-emerald-700">Covered: {result.covered.join(' · ')}</p>
                   ) : null}
                   {attempted && result?.missed.length ? (
-                    <p className="mt-1 text-sm text-slate-600">Coach still wants: {result.missed.join(' · ')}</p>
+                    <p className="mt-1 text-slate-600">Coach still wants: {result.missed.join(' · ')}</p>
                   ) : null}
-                  <p className="mt-3 text-sm leading-6 text-slate-600">
-                    <span className="font-medium text-navy-950">Strong answer: </span>
-                    {item.modelOutline}
-                  </p>
+                  {item.modelOutline ? (
+                    <p className="mt-3 leading-6 text-slate-600">
+                      <span className="font-medium text-navy-950">Strong answer: </span>
+                      {item.modelOutline}
+                    </p>
+                  ) : null}
                 </div>
               )
             })}
@@ -694,19 +857,14 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
             </div>
           ) : null}
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-            <Button
-              onClick={() => {
-                finishingRef.current = false
-                removeSession(storageKey(drill.type))
-                beginSession()
-              }}
-            >
-              Practice again
+            <Button onClick={onNewDrill}>Practice with new questions</Button>
+            <Button variant="outline" onClick={beginSession}>
+              Retry these questions
             </Button>
-            <Button variant="outline" onClick={() => navigate(`/candidate/find?type=${encodeURIComponent(drill.type)}`)}>
-              Book a human {drill.type} mock
+            <Button variant="outline" onClick={() => navigate(bookHumanPath)}>
+              Book a human mock
             </Button>
-            <Button variant="ghost" onClick={resetAndExit}>
+            <Button variant="ghost" onClick={() => navigate('/candidate/practice')}>
               All drills
             </Button>
           </div>
@@ -718,6 +876,10 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
   if (!question) return null
 
   const canSubmit = isAttemptedAnswer(question, answerText)
+  const currentFeedback = feedback[question.id]
+  const currentReview = reviews[question.id]?.review ?? null
+  const evaluating = Boolean(pending[question.id])
+  const aiError = aiErrors[question.id] || null
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -741,24 +903,27 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
         <Card className="p-5 sm:p-6">
-          <p className="text-xs font-semibold uppercase tracking-wide text-coral-700">{drill.type}</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-coral-700">
+            {drill.skill} · {KIND_LABELS[question.kind]} · {DIFFICULTY_LABELS[question.difficulty]}
+          </p>
           <h1 className="mt-1 text-xl font-semibold text-navy-950">{question.title}</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-700">{question.prompt}</p>
+          <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">{question.prompt}</p>
 
           <div className="mt-5">
             <DrillAnswerWorkspace
               drill={drill}
               question={question}
               value={answerText}
-              preferredSkill={focusSkill || null}
               disabled={revealed}
-              language={languages[question.id] ?? defaultLanguage}
+              language={language}
               structured={structured[question.id] ?? {}}
-              onLanguageChange={(next) => {
-                setLanguages((current) => ({ ...current, [question.id]: next }))
-              }}
+              review={revealed ? null : currentReview}
+              reviewing={!revealed && evaluating}
+              reviewError={revealed ? null : aiError}
+              onLanguageChange={(next) => setLanguages((current) => ({ ...current, [question.id]: next }))}
               onChange={(next) => setAnswers((current) => ({ ...current, [question.id]: next }))}
               onStructuredChange={(next) => setStructured((current) => ({ ...current, [question.id]: next }))}
+              onRequestReview={(executedSummary) => void reviewCode(question, answerText, language, executedSummary)}
               onCtrlEnter={submitCurrent}
             />
           </div>
@@ -766,24 +931,41 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
           {revealed && coverage ? (
             <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
               <h2 className="font-semibold text-navy-950">Coach debrief</h2>
+              {evaluating ? (
+                <p className="mt-2 inline-flex items-center gap-2 text-violet-700">
+                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />
+                  {question.kind === 'coding' ? 'AI is reviewing your code…' : 'AI is evaluating your answer…'}
+                </p>
+              ) : null}
+              {aiError ? <p className="mt-2 text-amber-800">{aiError}</p> : null}
+              {currentFeedback ? <AiFeedbackPanel feedback={currentFeedback} /> : null}
+              {currentReview ? (
+                <div className="mt-3">
+                  <CodeReviewPanel review={currentReview} />
+                </div>
+              ) : null}
               {coverage.covered.length ? (
-                <p className="mt-2 text-emerald-700">You hit: {coverage.covered.join(' · ')}</p>
+                <p className="mt-3 text-emerald-700">Rubric points you hit: {coverage.covered.join(' · ')}</p>
               ) : (
-                <p className="mt-2 text-slate-600">No rubric points detected yet — compare with the outline below.</p>
+                <p className="mt-3 text-slate-600">No rubric keywords detected — compare with the outline below.</p>
               )}
               {coverage.missed.length ? (
                 <p className="mt-1 text-slate-700">Mention next time: {coverage.missed.join(' · ')}</p>
               ) : (
                 <p className="mt-1 text-emerald-700">You covered the main rubric points.</p>
               )}
-              <p className="mt-3 leading-6 text-slate-700">
-                <span className="font-medium text-navy-950">Strong answer: </span>
-                {question.modelOutline}
-              </p>
-              <p className="mt-3 leading-6 text-slate-700">
-                <span className="font-medium text-navy-950">Follow-up: </span>
-                {question.followUp}
-              </p>
+              {question.modelOutline ? (
+                <p className="mt-3 leading-6 text-slate-700">
+                  <span className="font-medium text-navy-950">Strong answer: </span>
+                  {question.modelOutline}
+                </p>
+              ) : null}
+              {question.followUp ? (
+                <p className="mt-3 leading-6 text-slate-700">
+                  <span className="font-medium text-navy-950">Follow-up: </span>
+                  {question.followUp}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -814,26 +996,36 @@ function PracticeSession({ drill }: { drill: PracticeDrill }) {
             className="mt-2 min-h-32"
             placeholder="Private scratch pad for this session."
           />
-          <h3 className="mt-4 text-sm font-semibold text-navy-950">Checklist</h3>
-          <ul className="mt-2 space-y-2 text-sm text-slate-700">
-            {drill.checklist.map((item) => {
-              const on = checked.includes(item)
-              return (
-                <li key={item}>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      onChange={() =>
-                        setChecked((current) => (on ? current.filter((entry) => entry !== item) : [...current, item]))
-                      }
-                      className="h-4 w-4 rounded border-slate-300 text-navy-950 focus:ring-blue-600"
-                    />
-                    {item}
-                  </label>
-                </li>
-              )
-            })}
+          {drill.checklist.length > 0 ? (
+            <>
+              <h3 className="mt-4 text-sm font-semibold text-navy-950">Checklist</h3>
+              <ul className="mt-2 space-y-2 text-sm text-slate-700">
+                {drill.checklist.map((item) => {
+                  const on = checked.includes(item)
+                  return (
+                    <li key={item}>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          onChange={() =>
+                            setChecked((current) => (on ? current.filter((entry) => entry !== item) : [...current, item]))
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-navy-950 focus:ring-blue-600"
+                        />
+                        {item}
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          ) : null}
+          <h3 className="mt-4 text-sm font-semibold text-navy-950">Scored on</h3>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
+            {question.expectedPoints.map((point) => (
+              <li key={point.label}>{point.label}</li>
+            ))}
           </ul>
         </Card>
       </div>

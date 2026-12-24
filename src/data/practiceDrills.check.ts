@@ -1,7 +1,26 @@
-import { coverageForAnswer, isAttemptedAnswer, practiceTypeFromSlug, practiceTypeSlug } from './practiceDrills.ts'
+import { coverageForAnswer, isAttemptedAnswer, practiceTypeFromSlug, practiceTypeSlug, type PracticeQuestion } from './practiceDrills.ts'
 
 function expect(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
+}
+
+function question(overrides: Partial<PracticeQuestion>): PracticeQuestion {
+  return {
+    id: 'x',
+    title: 't',
+    prompt: 'p',
+    kind: 'conceptual',
+    difficulty: 'intermediate',
+    languages: [],
+    starters: {},
+    functionName: '',
+    tests: [],
+    sections: [],
+    expectedPoints: [],
+    followUp: '',
+    modelOutline: '',
+    ...overrides,
+  }
 }
 
 export function runPracticeDrillChecks() {
@@ -18,14 +37,10 @@ export function runPracticeDrillChecks() {
   const miss = coverageForAnswer('I would sort the array', points)
   expect(miss.missed.length === 2, 'Unrelated answers miss the rubric')
 
-  expect(
-    !isAttemptedAnswer({ id: 'x', title: 't', prompt: 'p', kind: 'coding', starterCode: 'foo()', expectedPoints: [], followUp: '', modelOutline: '' }, 'foo()'),
-    'Unchanged starter code is not an attempt',
-  )
-  expect(
-    isAttemptedAnswer({ id: 'x', title: 't', prompt: 'p', kind: 'written', expectedPoints: [], followUp: '', modelOutline: '' }, 'STAR story'),
-    'Written text counts as an attempt',
-  )
+  const coding = question({ kind: 'coding', languages: ['abap'], starters: { abap: 'METHOD run.\nENDMETHOD.' } })
+  expect(!isAttemptedAnswer(coding, 'METHOD run.\nENDMETHOD.'), 'Unchanged starter code is not an attempt')
+  expect(isAttemptedAnswer(coding, 'METHOD run.\n  WRITE 1.\nENDMETHOD.'), 'Edited starter code is an attempt')
+  expect(isAttemptedAnswer(question({ kind: 'behavioral' }), 'STAR story'), 'Written text counts as an attempt')
   return true
 }
 

@@ -1,13 +1,7 @@
-export const CODING_LANGUAGES = ['javascript', 'python', 'java', 'cpp'] as const
+/** Any programming language id produced by `languageId` ("abap", "cpp", "objective-c", …). */
+export type CodingLanguage = string
 
-export type CodingLanguage = (typeof CODING_LANGUAGES)[number]
-
-export const CODING_LANGUAGE_LABELS: Record<CodingLanguage, string> = {
-  javascript: 'JavaScript',
-  python: 'Python',
-  java: 'Java',
-  cpp: 'C++',
-}
+export type DrillLanguage = { id: CodingLanguage; label: string }
 
 export type CodingTestCase = {
   id: string
@@ -17,13 +11,41 @@ export type CodingTestCase = {
   expected: unknown
 }
 
-export type CodingStarters = Partial<Record<CodingLanguage, string>>
+export type CodingStarters = Record<CodingLanguage, string>
 
-export function defaultCodingLanguage(preferredSkill?: string | null): CodingLanguage {
-  const skill = (preferredSkill ?? '').toLowerCase()
-  if (skill.includes('python') || skill.includes('django') || skill.includes('flask')) return 'python'
-  if (skill.includes('java') && !skill.includes('javascript')) return 'java'
-  if (skill.includes('c++') || skill.includes('cpp')) return 'cpp'
-  if (skill.includes('javascript') || skill.includes('typescript') || skill.includes('node')) return 'javascript'
-  return 'javascript'
+/** Languages that can actually execute in the browser sandbox. Everything else gets AI review. */
+export type BrowserRuntime = 'javascript' | 'python'
+
+const RUNTIME_BY_ID: Record<string, BrowserRuntime> = {
+  javascript: 'javascript',
+  js: 'javascript',
+  nodejs: 'javascript',
+  'node-js': 'javascript',
+  ecmascript: 'javascript',
+  python: 'python',
+  python3: 'python',
+  py: 'python',
+}
+
+/** Stable id for any language label — must stay in sync with the edge function's `languageId`. */
+export function languageId(label: string): CodingLanguage {
+  const lower = label.trim().toLowerCase()
+  if (!lower) return ''
+  if (lower === 'c++') return 'cpp'
+  if (lower === 'c#') return 'csharp'
+  if (lower === 'f#') return 'fsharp'
+  return lower
+    .replace(/\+\+/g, 'pp')
+    .replace(/#/g, 'sharp')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+}
+
+export function browserRuntime(language: CodingLanguage): BrowserRuntime | null {
+  return RUNTIME_BY_ID[languageId(language)] ?? null
+}
+
+export function languageLabel(languages: readonly DrillLanguage[], id: CodingLanguage) {
+  return languages.find((language) => language.id === id)?.label ?? id
 }

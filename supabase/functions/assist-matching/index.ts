@@ -1,6 +1,15 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { attachJobContext, jobPracticeRules, readSafeJobContext } from "./jobPractice.ts";
 import { localResumeSkillPlan } from "./localResume.ts";
+import {
+  codeReviewSystemPrompt,
+  drillModelPayload,
+  drillSystemPrompt,
+  normalizeCodeReview,
+  normalizeDrill,
+  readCodeReviewRequest,
+  readDrillRequest,
+} from "./practiceDrill.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -705,6 +714,69 @@ async function handlePracticeFeedback(
     technical_observations: technicalObservations,
     communication_observations: communicationObservations,
   });
+}
+
+async function handlePracticeDrill(
+  body: Record<string, unknown>,
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+) {
+  const request = readDrillRequest(body);
+  if (!request) return json(400, { error: "invalid_body" });
+
+  const completed = await completeJson(
+    apiKey,
+    model,
+    baseUrl,
+    drillSystemPrompt(request),
+    drillModelPayload(request),
+    28000,
+    0.6,
+  );
+  if (completed instanceof Response) return completed;
+
+  const drill = normalizeDrill(completed, request);
+  if (!drill) {
+    console.log(JSON.stringify({ event: "practice_drill_empty" }));
+    return json(502, { error: "malformed_json" });
+  }
+  console.log(JSON.stringify({
+    event: "practice_drill_ok",
+    questions: drill.questions.length,
+    coding: drill.questions.filter((question) => question.kind === "coding").length,
+    languages: drill.languages.length,
+  }));
+  return json(200, { drill });
+}
+
+async function handlePracticeCodeReview(
+  body: Record<string, unknown>,
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+) {
+  const request = readCodeReviewRequest(body);
+  if (!request) return json(400, { error: "invalid_body" });
+
+  const completed = await completeJson(
+    apiKey,
+    model,
+    baseUrl,
+    codeReviewSystemPrompt(),
+    request,
+    15000,
+    0.1,
+  );
+  if (completed instanceof Response) return completed;
+
+  const review = normalizeCodeReview(completed);
+  if (!review) {
+    console.log(JSON.stringify({ event: "practice_code_review_invalid" }));
+    return json(502, { error: "malformed_json" });
+  }
+  console.log(JSON.stringify({ event: "practice_code_review_ok", verdict: review.verdict }));
+  return json(200, { review });
 }
 
 async function handleRealtimeSession(
@@ -1509,6 +1581,12 @@ Deno.serve(async (req) => {
   }
   if (readString(body.mode, 32) === "practice_feedback") {
     return await handlePracticeFeedback(body, apiKey, model, baseUrl);
+  }
+  if (readString(body.mode, 32) === "practice_drill") {
+    return await handlePracticeDrill(body, apiKey, model, baseUrl);
+  }
+  if (readString(body.mode, 32) === "practice_code_review") {
+    return await handlePracticeCodeReview(body, apiKey, model, baseUrl);
   }
   if (readString(body.mode, 32) === "prepare") {
     return await handlePrepare(body, apiKey, model, baseUrl);

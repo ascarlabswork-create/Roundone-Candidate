@@ -1,4 +1,4 @@
-import type { CodingLanguage, CodingTestCase } from './codingLanguages.ts'
+import { browserRuntime, type BrowserRuntime, type CodingLanguage, type CodingTestCase } from './codingLanguages.ts'
 
 export type CodingRunLine = {
   level: 'log' | 'error' | 'info'
@@ -18,207 +18,211 @@ export type CodingRunOutcome = {
   ok: boolean
   lines: CodingRunLine[]
   tests: CodingTestResult[]
+  /** False when the language cannot execute in the browser — nothing was run. */
   runnable: boolean
   message?: string
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true
-  if (typeof a !== typeof b) return false
-  if (a == null || b == null) return a === b
-  if (Array.isArray(a) && Array.isArray(b)) {
-    if (a.length !== b.length) return false
-    return a.every((item, index) => deepEqual(item, b[index]))
+const PYODIDE_BASE = 'https://cdn.jsdelivr.net/pyodide/v0.26.2/full/'
+const RUN_TIMEOUT_MS = 6_000
+const PYTHON_LOAD_TIMEOUT_MS = 60_000
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,47}$/
+
+// Runs inside a dedicated worker: no DOM access, and the page can terminate it on a hang.
+const WORKER_SOURCE = `
+const PYODIDE_BASE = ${JSON.stringify(PYODIDE_BASE)};
+const MAX_LINES = 200;
+let pyodidePromise = null;
+
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-9;
+  if (typeof a !== typeof b || a == null || b == null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((item, i) => deepEqual(item, b[i]));
+  if (typeof a === 'object') {
+    const ak = Object.keys(a), bk = Object.keys(b);
+    return ak.length === bk.length && ak.every((k) => deepEqual(a[k], b[k]));
   }
-  if (typeof a === 'object' && typeof b === 'object') {
-    const aKeys = Object.keys(a as object)
-    const bKeys = Object.keys(b as object)
-    if (aKeys.length !== bKeys.length) return false
-    return aKeys.every((key) => deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
-  }
-  return false
+  return false;
 }
 
-function formatValue(value: unknown) {
-  try {
-    return typeof value === 'string' ? value : JSON.stringify(value)
-  } catch {
-    return String(value)
-  }
+function fmt(value) {
+  if (typeof value === 'string') return value;
+  try { return JSON.stringify(value); } catch { return String(value); }
 }
 
-function runJavascript(code: string, functionName: string, tests: CodingTestCase[]): CodingRunOutcome {
-  const lines: CodingRunLine[] = []
-  const logs: string[] = []
-  const sandboxConsole = {
-    log: (...args: unknown[]) => {
-      const text = args.map(formatValue).join(' ')
-      logs.push(text)
-      lines.push({ level: 'log', text })
-    },
+function loadPython() {
+  if (!pyodidePromise) {
+    importScripts(PYODIDE_BASE + 'pyodide.js');
+    pyodidePromise = self.loadPyodide({ indexURL: PYODIDE_BASE });
   }
+  return pyodidePromise;
+}
 
-  let fn: ((...args: unknown[]) => unknown) | null = null
-  try {
-    // eslint-disable-next-line no-new-func
-    const factory = new Function(
-      'console',
-      `${code}\n; if (typeof ${functionName} !== 'function') throw new Error('Define function ${functionName}(...)');\nreturn ${functionName};`,
-    )
-    fn = factory(sandboxConsole) as (...args: unknown[]) => unknown
-  } catch (error) {
-    return {
-      ok: false,
-      runnable: true,
-      lines: [{ level: 'error', text: error instanceof Error ? error.message : 'Could not run code.' }],
-      tests: tests.map((test) => ({
-        id: test.id,
-        label: test.label,
-        passed: false,
-        expected: test.expected,
-        error: 'Code did not load',
-      })),
-    }
-  }
-
-  const results: CodingTestResult[] = tests.map((test) => {
-    try {
-      const actual = fn!(...test.args)
-      const passed = deepEqual(actual, test.expected)
-      return {
-        id: test.id,
-        label: test.label,
-        passed,
-        expected: test.expected,
-        actual,
-        error: passed ? undefined : `Expected ${formatValue(test.expected)}, got ${formatValue(actual)}`,
-      }
-    } catch (error) {
-      return {
-        id: test.id,
-        label: test.label,
-        passed: false,
-        expected: test.expected,
-        error: error instanceof Error ? error.message : 'Test failed',
-      }
-    }
-  })
-
-  const passedCount = results.filter((item) => item.passed).length
-  lines.push({
-    level: 'info',
-    text: `${passedCount}/${results.length} tests passed`,
-  })
-
+function testResult(test, actual) {
+  const passed = deepEqual(actual, test.expected);
   return {
-    ok: results.every((item) => item.passed),
-    runnable: true,
-    lines,
-    tests: results,
-  }
+    id: test.id, label: test.label, passed, expected: test.expected, actual,
+    error: passed ? undefined : 'Expected ' + fmt(test.expected) + ', got ' + fmt(actual),
+  };
 }
 
-type PyodideLike = {
-  runPythonAsync: (code: string) => Promise<unknown>
-  globals: { get: (name: string) => { toJs: (opts?: { depth?: number }) => unknown } | undefined }
+function failedTests(tests, error) {
+  return tests.map((t) => ({ id: t.id, label: t.label, passed: false, expected: t.expected, error }));
 }
 
-let pyodidePromise: Promise<PyodideLike> | null = null
-
-async function loadPyodide(): Promise<PyodideLike> {
-  if (pyodidePromise) return pyodidePromise
-  pyodidePromise = (async () => {
-    const w = window as Window & { loadPyodide?: (opts: { indexURL: string }) => Promise<PyodideLike> }
-    if (!w.loadPyodide) {
-      await new Promise<void>((resolve, reject) => {
-        const script = document.createElement('script')
-        script.src = 'https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js'
-        script.async = true
-        script.onload = () => resolve()
-        script.onerror = () => reject(new Error('Could not load Python runtime.'))
-        document.head.appendChild(script)
-      })
-    }
-    if (!w.loadPyodide) throw new Error('Python runtime unavailable.')
-    return w.loadPyodide({ indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.26.2/full/' })
-  })()
-  return pyodidePromise
-}
-
-async function runPython(code: string, functionName: string, tests: CodingTestCase[]): Promise<CodingRunOutcome> {
-  const lines: CodingRunLine[] = [{ level: 'info', text: 'Loading Python runtime…' }]
+self.onmessage = async (event) => {
+  const { id, runtime, code, functionName, tests } = event.data;
+  const lines = [];
+  const log = (level) => (...args) => {
+    if (lines.length < MAX_LINES) lines.push({ level, text: args.map(fmt).join(' ') });
+  };
+  const done = (outcome) => self.postMessage({ id, type: 'result', outcome: { runnable: true, ...outcome } });
   try {
-    const pyodide = await loadPyodide()
-    await pyodide.runPythonAsync(code)
-    const fn = pyodide.globals.get(functionName)
-    if (!fn) {
-      return {
-        ok: false,
-        runnable: true,
-        lines: [{ level: 'error', text: `Define def ${functionName}(...): in your solution.` }],
-        tests: tests.map((test) => ({
-          id: test.id,
-          label: test.label,
-          passed: false,
-          expected: test.expected,
-          error: 'Function missing',
-        })),
+    if (runtime === 'javascript') {
+      const sandboxConsole = { log: log('log'), info: log('log'), warn: log('log'), error: log('error'), debug: log('log') };
+      let fn;
+      try {
+        fn = new Function('console', code + '\\n;return typeof ' + functionName + " === 'function' ? " + functionName + ' : undefined;')(sandboxConsole);
+      } catch (error) {
+        lines.push({ level: 'error', text: error && error.message ? error.message : 'Could not load code.' });
+        return done({ ok: false, lines, tests: failedTests(tests, 'Code did not load') });
       }
+      if (typeof fn !== 'function') {
+        lines.push({ level: 'error', text: 'Define a function named ' + functionName + '.' });
+        return done({ ok: false, lines, tests: failedTests(tests, 'Function missing') });
+      }
+      const results = [];
+      for (const test of tests) {
+        try {
+          results.push(testResult(test, await fn(...structuredClone(test.args))));
+        } catch (error) {
+          results.push({ id: test.id, label: test.label, passed: false, expected: test.expected, error: error && error.message ? error.message : 'Test threw an error' });
+        }
+      }
+      lines.push({ level: 'info', text: results.filter((r) => r.passed).length + '/' + results.length + ' tests passed' });
+      return done({ ok: results.every((r) => r.passed), lines, tests: results });
     }
 
-    const results: CodingTestResult[] = []
+    const py = await loadPython();
+    self.postMessage({ id, type: 'loaded' });
+    py.setStdout({ batched: log('log') });
+    py.setStderr({ batched: log('error') });
+    try {
+      await py.runPythonAsync(code);
+    } catch (error) {
+      lines.push({ level: 'error', text: String(error && error.message ? error.message : error).split('\\n').slice(-3).join('\\n') });
+      return done({ ok: false, lines, tests: failedTests(tests, 'Code did not load') });
+    }
+    const handle = py.globals.get(functionName);
+    if (!handle || typeof handle !== 'function') {
+      lines.push({ level: 'error', text: 'Define def ' + functionName + '(...): in your solution.' });
+      return done({ ok: false, lines, tests: failedTests(tests, 'Function missing') });
+    }
+    const results = [];
     for (const test of tests) {
       try {
-        const pyArgs = test.args.map((arg) => JSON.stringify(arg)).join(', ')
-        const raw = await pyodide.runPythonAsync(`${functionName}(${pyArgs})`)
-        const actual =
-          raw && typeof raw === 'object' && 'toJs' in (raw as object)
-            ? (raw as { toJs: (opts?: { depth?: number }) => unknown }).toJs({ depth: 10 })
-            : raw
-        const passed = deepEqual(actual, test.expected)
-        results.push({
-          id: test.id,
-          label: test.label,
-          passed,
-          expected: test.expected,
-          actual,
-          error: passed ? undefined : `Expected ${formatValue(test.expected)}, got ${formatValue(actual)}`,
-        })
+        py.globals.set('__jr_args', JSON.stringify(test.args));
+        const out = await py.runPythonAsync('import json\\njson.dumps(' + functionName + '(*json.loads(__jr_args)))');
+        results.push(testResult(test, JSON.parse(String(out))));
       } catch (error) {
-        results.push({
-          id: test.id,
-          label: test.label,
-          passed: false,
-          expected: test.expected,
-          error: error instanceof Error ? error.message : 'Test failed',
-        })
+        const message = String(error && error.message ? error.message : error).trim().split('\\n').pop();
+        results.push({ id: test.id, label: test.label, passed: false, expected: test.expected, error: message || 'Test raised an error' });
       }
     }
-
-    const passedCount = results.filter((item) => item.passed).length
-    return {
-      ok: results.every((item) => item.passed),
-      runnable: true,
-      lines: [{ level: 'info', text: `${passedCount}/${results.length} tests passed` }],
-      tests: results,
-    }
+    lines.push({ level: 'info', text: results.filter((r) => r.passed).length + '/' + results.length + ' tests passed' });
+    return done({ ok: results.every((r) => r.passed), lines, tests: results });
   } catch (error) {
-    return {
-      ok: false,
-      runnable: true,
-      lines: [
-        ...lines,
-        { level: 'error', text: error instanceof Error ? error.message : 'Python run failed.' },
-      ],
-      tests: tests.map((test) => ({
-        id: test.id,
-        label: test.label,
-        passed: false,
-        expected: test.expected,
-        error: 'Runtime unavailable',
-      })),
-    }
+    lines.push({ level: 'error', text: error && error.message ? error.message : 'Run failed.' });
+    return done({ ok: false, lines, tests: failedTests(tests, 'Runtime unavailable') });
   }
+};
+`
+
+type WorkerReply = { id: number; type: 'loaded' } | { id: number; type: 'result'; outcome: CodingRunOutcome }
+
+let worker: Worker | null = null
+let workerUrl: string | null = null
+let pythonLoaded = false
+let nextId = 1
+
+function ensureWorker() {
+  if (worker) return worker
+  workerUrl ??= URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'text/javascript' }))
+  worker = new Worker(workerUrl)
+  pythonLoaded = false
+  return worker
+}
+
+function resetWorker() {
+  worker?.terminate()
+  worker = null
+  pythonLoaded = false
+}
+
+function notRunnable(language: CodingLanguage, tests: CodingTestCase[], message: string): CodingRunOutcome {
+  return {
+    ok: false,
+    runnable: false,
+    message,
+    lines: [],
+    tests: tests.map((test) => ({ id: test.id, label: test.label, passed: false, expected: test.expected, error: `Not executed (${language})` })),
+  }
+}
+
+function runInWorker(runtime: BrowserRuntime, code: string, functionName: string, tests: CodingTestCase[]) {
+  return new Promise<CodingRunOutcome>((resolve) => {
+    const active = ensureWorker()
+    const id = nextId++
+    let timer = 0
+
+    const finish = (outcome: CodingRunOutcome) => {
+      window.clearTimeout(timer)
+      active.removeEventListener('message', onMessage)
+      active.removeEventListener('error', onError)
+      resolve(outcome)
+    }
+    const arm = (ms: number) => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        resetWorker()
+        finish({
+          ok: false,
+          runnable: true,
+          lines: [{ level: 'error', text: `Stopped after ${Math.round(ms / 1000)}s — check for an infinite loop or very slow code.` }],
+          tests: tests.map((test) => ({ id: test.id, label: test.label, passed: false, expected: test.expected, error: 'Timed out' })),
+        })
+      }, ms)
+    }
+    function onMessage(event: MessageEvent<WorkerReply>) {
+      if (event.data.id !== id) return
+      if (event.data.type === 'loaded') {
+        pythonLoaded = true
+        arm(RUN_TIMEOUT_MS)
+        return
+      }
+      finish(event.data.outcome)
+    }
+    function onError() {
+      resetWorker()
+      finish({
+        ok: false,
+        runnable: true,
+        lines: [{ level: 'error', text: 'The code runner crashed. Try again.' }],
+        tests: tests.map((test) => ({ id: test.id, label: test.label, passed: false, expected: test.expected, error: 'Runner error' })),
+      })
+    }
+
+    active.addEventListener('message', onMessage)
+    active.addEventListener('error', onError)
+    arm(runtime === 'python' && !pythonLoaded ? PYTHON_LOAD_TIMEOUT_MS : RUN_TIMEOUT_MS)
+    active.postMessage({ id, runtime, code, functionName, tests })
+  })
+}
+
+export function canExecuteInBrowser(language: CodingLanguage, functionName: string, tests: CodingTestCase[]) {
+  return browserRuntime(language) != null && IDENTIFIER.test(functionName) && tests.length > 0
 }
 
 export async function runCodingSolution(input: {
@@ -229,37 +233,24 @@ export async function runCodingSolution(input: {
 }): Promise<CodingRunOutcome> {
   const code = input.code.trim()
   if (!code) {
-    return {
-      ok: false,
-      runnable: true,
-      lines: [{ level: 'error', text: 'Write some code first.' }],
-      tests: [],
-    }
+    return { ok: false, runnable: true, lines: [{ level: 'error', text: 'Write some code first.' }], tests: [] }
   }
+  const runtime = browserRuntime(input.language)
+  if (!runtime) {
+    return notRunnable(input.language, input.tests, 'This language does not run in the browser. Use AI code review instead.')
+  }
+  if (!IDENTIFIER.test(input.functionName) || input.tests.length === 0) {
+    return notRunnable(input.language, input.tests, 'This prompt has no automated tests. Use AI code review instead.')
+  }
+  return runInWorker(runtime, code, input.functionName, input.tests)
+}
 
-  if (input.language === 'javascript') {
-    return runJavascript(code, input.functionName, input.tests)
-  }
-  if (input.language === 'python') {
-    return runPython(code, input.functionName, input.tests)
-  }
-
-  return {
-    ok: false,
-    runnable: false,
-    message: `Live Run/Test works for JavaScript and Python. ${input.language === 'java' ? 'Java' : 'C++'} is saved for your written answer — switch language to JS/Python to execute tests here.`,
-    lines: [
-      {
-        level: 'info',
-        text: 'Tip: switch to JavaScript or Python to run the built-in tests, then submit.',
-      },
-    ],
-    tests: input.tests.map((test) => ({
-      id: test.id,
-      label: test.label,
-      passed: false,
-      expected: test.expected,
-      error: 'Not executed in this language',
-    })),
-  }
+export function summarizeRun(outcome: CodingRunOutcome | null) {
+  if (!outcome || !outcome.runnable || outcome.tests.length === 0) return ''
+  const passed = outcome.tests.filter((test) => test.passed).length
+  const failures = outcome.tests
+    .filter((test) => !test.passed)
+    .slice(0, 3)
+    .map((test) => `${test.label}: ${test.error ?? 'failed'}`)
+  return [`${passed}/${outcome.tests.length} sandbox tests passed.`, ...failures].join(' ')
 }

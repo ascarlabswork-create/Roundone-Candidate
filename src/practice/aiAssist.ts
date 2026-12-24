@@ -13,6 +13,11 @@ import {
   type PracticePriorTurn,
   type PracticeSetup,
 } from './aiModel.ts'
+import type { DrillDifficulty, PracticeDrill, PracticeQuestion } from '../data/practiceDrills.ts'
+import { parseCodeReview, parseGeneratedDrill, type CodeReview } from './drillSpec.ts'
+
+const PRACTICE_DRILL_TIMEOUT_MS = 32_000
+const PRACTICE_CODE_REVIEW_TIMEOUT_MS = 18_000
 
 function withTimeout<T>(promise: Promise<T>, ms: number) {
   return new Promise<T>((resolve, reject) => {
@@ -38,6 +43,8 @@ function failedResult(data: unknown) {
     !('questions' in data) &&
     !('question' in data) &&
     !('score' in data) &&
+    !('drill' in data) &&
+    !('review' in data) &&
     !('client_secret' in data) &&
     !('audio_base64' in data)
   )
@@ -223,6 +230,76 @@ export async function requestNextPracticeQuestion(
     return question
   } catch (error) {
     console.error('practice next question unavailable', error instanceof Error ? error.message : 'error')
+    return null
+  }
+}
+
+export type PracticeDrillRequest = {
+  skill: string
+  topic?: string
+  interviewType?: string
+  targetRole?: string
+  difficulty: DrillDifficulty
+  questionCount?: number
+  excludeQuestions?: string[]
+}
+
+/** Generates a drill for any skill. Returns null on failure — callers must not substitute canned content. */
+export async function requestPracticeDrill(input: PracticeDrillRequest): Promise<PracticeDrill | null> {
+  try {
+    const invoke = supabase.functions.invoke(PRACTICE_AI_FUNCTION, {
+      body: {
+        mode: 'practice_drill',
+        skill: input.skill.trim().slice(0, 60),
+        topic: (input.topic ?? '').trim().slice(0, 120),
+        interview_type: (input.interviewType ?? '').trim().slice(0, 60),
+        target_role: (input.targetRole ?? '').trim().slice(0, 80),
+        difficulty: input.difficulty,
+        question_count: input.questionCount ?? 3,
+        exclude_questions: (input.excludeQuestions ?? []).slice(0, 30),
+      },
+    })
+    const { data, error } = await withTimeout(invoke, PRACTICE_DRILL_TIMEOUT_MS)
+    if (error || data == null || failedResult(data)) {
+      console.error('practice drill failed')
+      return null
+    }
+    return parseGeneratedDrill(data)
+  } catch (error) {
+    console.error('practice drill unavailable', error instanceof Error ? error.message : 'error')
+    return null
+  }
+}
+
+/** Static AI review of code in any language. The code is never executed by this call. */
+export async function requestCodeReview(input: {
+  question: PracticeQuestion
+  languageLabel: string
+  code: string
+  executedSummary?: string
+}): Promise<CodeReview | null> {
+  try {
+    const invoke = supabase.functions.invoke(PRACTICE_AI_FUNCTION, {
+      body: {
+        mode: 'practice_code_review',
+        question: {
+          title: input.question.title,
+          prompt: input.question.prompt,
+          criteria: input.question.expectedPoints.map((point) => point.label),
+        },
+        language: input.languageLabel.slice(0, 32),
+        code: input.code.slice(0, 12_000),
+        executed: (input.executedSummary ?? '').slice(0, 600),
+      },
+    })
+    const { data, error } = await withTimeout(invoke, PRACTICE_CODE_REVIEW_TIMEOUT_MS)
+    if (error || data == null || failedResult(data)) {
+      console.error('practice code review failed')
+      return null
+    }
+    return parseCodeReview(data)
+  } catch (error) {
+    console.error('practice code review unavailable', error instanceof Error ? error.message : 'error')
     return null
   }
 }
