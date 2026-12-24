@@ -1,14 +1,14 @@
 import { candidateDisplayTimezone } from '../lib/candidateTimezone.ts'
 import { getBookableSlots, getBookableWindow } from '../services/availability.ts'
 import type { MatchingPreferences } from '../types.ts'
+import type { Interviewer } from '../types.ts'
 import { classifyBookingReadiness, type BookingReadiness } from './bookingReadiness.ts'
-import type { MatchingCatalogPerson } from './catalog.ts'
 import { pickServiceForAvailability } from './liveAvailabilityPick.ts'
 
 const AVAILABILITY_CHECK_CONCURRENCY = 6
 
 export async function describeBookingReadiness(
-  person: MatchingCatalogPerson,
+  person: Interviewer,
   prefs: MatchingPreferences,
   displayTimezone?: string | null,
 ): Promise<BookingReadiness> {
@@ -36,7 +36,7 @@ export async function describeBookingReadiness(
 }
 
 async function hasLiveBookableSlot(
-  person: MatchingCatalogPerson,
+  person: Interviewer,
   prefs: MatchingPreferences,
   displayTimezone?: string | null,
 ) {
@@ -60,7 +60,7 @@ async function mapPool<T, R>(items: T[], limit: number, mapper: (item: T) => Pro
 }
 
 export async function flagInterviewersWithBookableSlots(
-  catalog: MatchingCatalogPerson[],
+  catalog: Interviewer[],
   prefs: MatchingPreferences,
   displayTimezone?: string | null,
 ): Promise<Map<string, boolean>> {
@@ -76,8 +76,8 @@ export async function flagInterviewersWithBookableSlots(
 }
 
 /** Keep only interviewers with a live bookable slot in the default matching window. */
-export async function keepInterviewersWithBookableSlots(
-  catalog: MatchingCatalogPerson[],
+export async function keepInterviewersWithBookableSlots<T extends Interviewer>(
+  catalog: T[],
   prefs: MatchingPreferences,
   displayTimezone?: string | null,
 ) {

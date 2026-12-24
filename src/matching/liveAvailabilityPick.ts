@@ -1,10 +1,10 @@
-import type { MatchingCatalogPerson } from './catalog.ts'
+import type { Interviewer } from '../types.ts'
 
 /** Shortest matching service, or undefined when the interviewer has no published services. */
 export function pickServiceForAvailability(
-  person: MatchingCatalogPerson,
+  person: Interviewer,
   interviewType: string,
-): MatchingCatalogPerson['services'][number] | undefined {
+): Interviewer['services'][number] | undefined {
   const services = person.services
   if (services.length === 0) return undefined
 
