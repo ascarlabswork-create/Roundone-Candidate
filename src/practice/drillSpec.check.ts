@@ -1,5 +1,5 @@
 import { browserRuntime, languageId } from './codingLanguages.ts'
-import { drillStorageKey, parseCodeReview, parseGeneratedDrill } from './drillSpec.ts'
+import { parseCodeReview, parseGeneratedDrill } from './drillSpec.ts'
 import { buildSkillDrillCards, drillPath, rankInterviewTypes } from './personalizeDrills.ts'
 
 function expect(condition: boolean, message: string) {
@@ -17,7 +17,11 @@ expect(cards.map((card) => card.skill).join('|') === 'ABAP|Negotiation|Excel|Kub
 expect(cards.filter((card) => card.recommended).length === 3, 'First three skills are recommended')
 expect(drillPath({ skill: 'C#' }) === '/candidate/practice/drill?skill=C%23', 'Drill path encodes the skill')
 expect(rankInterviewTypes('Product')[0] === 'Product', 'Preferred interview type comes first')
-expect(drillStorageKey('Power BI') !== drillStorageKey('Power Apps'), 'Different skills keep separate saved drills')
+expect(
+  drillPath({ skill: 'ABAP', topic: 'ABAP Objects', difficulty: 'advanced', open: true }) ===
+    '/candidate/practice/drill?skill=ABAP&topic=ABAP+Objects&difficulty=advanced&open=1',
+  'Drill path can point at one specific saved drill',
+)
 
 // Language registry: no fixed list; only JS/Python execute.
 expect(languageId('C++') === 'cpp' && languageId('Objective-C') === 'objective-c', 'Any label maps to an id')

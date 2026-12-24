@@ -32,9 +32,18 @@ export function rankInterviewTypes(preferred: string | null | undefined): Interv
   return match ? [match, ...INTERVIEW_TYPES.filter((type) => type !== match)] : [...INTERVIEW_TYPES]
 }
 
-export function drillPath(input: { skill?: string; interviewType?: string }) {
+export function drillPath(input: {
+  skill?: string
+  interviewType?: string
+  topic?: string
+  difficulty?: string
+  open?: boolean
+}) {
   const params = new URLSearchParams()
   if (input.skill?.trim()) params.set('skill', input.skill.trim().slice(0, 60))
   if (input.interviewType?.trim()) params.set('type', input.interviewType.trim().slice(0, 60))
+  if (input.topic?.trim()) params.set('topic', input.topic.trim().slice(0, 120))
+  if (input.difficulty?.trim()) params.set('difficulty', input.difficulty.trim())
+  if (input.open) params.set('open', '1')
   return `/candidate/practice/drill?${params.toString()}`
 }

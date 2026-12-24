@@ -19,15 +19,25 @@ import type { CodingLanguage } from '../practice/codingLanguages.ts'
 import { languageLabel } from '../practice/codingLanguages.ts'
 import type { InterviewType } from '../data/catalogs.ts'
 import { buildSkillDrillCards, drillPath, rankInterviewTypes } from '../practice/personalizeDrills.ts'
-import { drillHasCoding, drillStorageKey, type CodeReview } from '../practice/drillSpec.ts'
+import { drillHasCoding } from '../practice/drillSpec.ts'
 import { requestCodeReview, requestPracticeDrill, requestPracticeFeedback } from '../practice/aiAssist.ts'
 import { difficultyFromCandidateLevel, type PracticeAiFeedback } from '../practice/aiModel.ts'
+import {
+  clearLegacyDrillSessions,
+  createDrillSessionStore,
+  isUnfinished,
+  type DrillIdentity,
+  type DrillSessionStore,
+  type ReviewEntry,
+  type SavedPractice,
+  type SessionAnswer,
+} from '../practice/drillSessions.ts'
 import {
   getCandidatePreferencesIfPresent,
   getCandidateProfile,
   getCandidateSkills,
 } from '../services/candidateProfile.ts'
-import { removeSession, readSessionJson, writeSessionJson } from '../lib/storage.ts'
+import { useSession } from '../state/session.tsx'
 
 type PracticeProfile = {
   skills: string[]
@@ -36,31 +46,17 @@ type PracticeProfile = {
   difficulty: DrillDifficulty
 }
 
-type SessionAnswer = {
-  questionId: string
-  text: string
-  covered: string[]
-  missed: string[]
+function useDrillStore(): DrillSessionStore {
+  const { user } = useSession()
+  const userId = user?.id ?? ''
+  useEffect(() => {
+    clearLegacyDrillSessions()
+  }, [])
+  return useMemo(() => createDrillSessionStore(userId), [userId])
 }
 
-type ReviewEntry = { code: string; review: CodeReview }
-
-type SavedPractice = {
-  version: 2
-  drill: PracticeDrill
-  started: boolean
-  done: boolean
-  index: number
-  revealed: boolean
-  notes: string
-  checked: string[]
-  answers: Record<string, string>
-  languages: Record<string, CodingLanguage>
-  structured: Record<string, Record<string, string>>
-  recap: SessionAnswer[]
-  reviews: Record<string, ReviewEntry>
-  feedback: Record<string, PracticeAiFeedback>
-  endsAt: number | null
+function isDifficulty(value: string | null): value is DrillDifficulty {
+  return DRILL_DIFFICULTIES.includes(value as DrillDifficulty)
 }
 
 const DIFFICULTY_LABELS: Record<DrillDifficulty, string> = {
@@ -97,9 +93,10 @@ function emptyAnswers(drill: PracticeDrill): Record<string, string> {
   )
 }
 
-function freshPractice(drill: PracticeDrill): SavedPractice {
+function freshPractice(drill: PracticeDrill, identity: DrillIdentity): SavedPractice {
   return {
-    version: 2,
+    version: 3,
+    identity,
     drill,
     started: false,
     done: false,
@@ -114,12 +111,21 @@ function freshPractice(drill: PracticeDrill): SavedPractice {
     reviews: {},
     feedback: {},
     endsAt: null,
+    updatedAt: Date.now(),
   }
 }
 
-function readSavedPractice(key: string): SavedPractice | null {
-  const saved = readSessionJson<SavedPractice | null>(key, null)
-  return saved?.version === 2 && saved.drill?.questions?.length ? saved : null
+function sessionStatus(session: SavedPractice) {
+  if (session.done) {
+    const scores = session.drill.questions
+      .map((item) => session.feedback[item.id]?.score ?? session.reviews[item.id]?.review.score)
+      .filter((score): score is number => typeof score === 'number')
+    const average = scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : null
+    return average != null ? `Completed · ${average}/10` : 'Completed'
+  }
+  if (!session.started) return 'Not started'
+  const left = secondsLeft(session.endsAt)
+  return `In progress · question ${session.index + 1} of ${session.drill.questions.length}${left > 0 ? ` · ${formatClock(left)} left` : ''}`
 }
 
 function secondsLeft(endsAt: number | null) {
@@ -204,14 +210,18 @@ function DrillLoader() {
 
 function DrillFlow({ subject, skill, interviewType }: { subject: string; skill: string; interviewType: string }) {
   const navigate = useNavigate()
-  const storageKey = drillStorageKey(subject)
-  const [saved, setSaved] = useState<SavedPractice | null>(() => readSavedPractice(storageKey))
+  const [params, setParams] = useSearchParams()
+  const store = useDrillStore()
+  const urlDifficulty = params.get('difficulty')
   const [profile, setProfile] = useState<PracticeProfile | null>(null)
-  const [topic, setTopic] = useState(() => saved?.drill.topic ?? '')
-  const [difficulty, setDifficulty] = useState<DrillDifficulty | null>(() => saved?.drill.difficulty ?? null)
+  const [topic, setTopic] = useState(() => (params.get('topic') ?? '').slice(0, 120))
+  const [difficulty, setDifficulty] = useState<DrillDifficulty | null>(() => (isDifficulty(urlDifficulty) ? urlDifficulty : null))
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [showSetup, setShowSetup] = useState(() => !saved)
+  const [active, setActive] = useState<SavedPractice | null>(() => {
+    if (params.get('open') !== '1' || !isDifficulty(urlDifficulty)) return null
+    return store.read({ skill: subject, topic: params.get('topic') ?? '', difficulty: urlDifficulty })
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -228,43 +238,89 @@ function DrillFlow({ subject, skill, interviewType }: { subject: string; skill: 
   }, [])
 
   const chosenDifficulty = difficulty ?? profile?.difficulty ?? 'intermediate'
+  const identity: DrillIdentity = { skill: subject, topic: topic.trim(), difficulty: chosenDifficulty }
+  const existing = active ? null : store.read(identity)
+  const existingResumable = existing ? isUnfinished(existing) : false
+  const skillSessions = active ? [] : store.forSkill(subject)
 
-  async function generate() {
+  function syncUrl(target: DrillIdentity | null, open: boolean) {
+    const next = new URLSearchParams(params)
+    next.delete('topic')
+    next.delete('difficulty')
+    next.delete('open')
+    if (target) {
+      if (target.topic) next.set('topic', target.topic)
+      next.set('difficulty', target.difficulty)
+    }
+    if (open) next.set('open', '1')
+    setParams(next, { replace: true })
+  }
+
+  function openSession(session: SavedPractice) {
+    setError(null)
+    setTopic(session.identity.topic)
+    setDifficulty(session.identity.difficulty)
+    setActive(session)
+    syncUrl(session.identity, true)
+  }
+
+  function exitSession() {
+    if (active) syncUrl(active.identity, false)
+    setActive(null)
+  }
+
+  async function generate(target: DrillIdentity, previous: SavedPractice | null) {
+    setActive(null)
+    setTopic(target.topic)
+    setDifficulty(target.difficulty)
+    syncUrl(target, false)
     setGenerating(true)
     setError(null)
-    const previous = saved?.drill.questions.map((question) => question.prompt) ?? []
     const drill = await requestPracticeDrill({
       skill: skill || interviewType,
       interviewType,
-      topic,
+      topic: target.topic,
       targetRole: profile?.targetRole ?? '',
-      difficulty: chosenDifficulty,
-      excludeQuestions: previous,
+      difficulty: target.difficulty,
+      excludeQuestions: previous?.drill.questions.map((question) => question.prompt) ?? [],
     })
     setGenerating(false)
     if (!drill) {
       setError(`We couldn't generate a drill for ${subject} right now. No placeholder questions were used — please try again.`)
       return
     }
-    const next = freshPractice(drill)
-    writeSessionJson(storageKey, next)
-    setSaved(next)
-    setShowSetup(false)
+    const next = freshPractice(drill, target)
+    store.write(next)
+    openSession(next)
   }
 
-  if (saved && !showSetup && !generating) {
+  function submitPrimary() {
+    if (generating) return
+    if (existing && (existingResumable || (!existing.started && !existing.done))) openSession(existing)
+    else void generate(identity, existing)
+  }
+
+  if (active && !generating) {
     return (
       <PracticeSession
-        key={saved.drill.questions.map((question) => question.id + question.title).join('|')}
-        initial={saved}
-        storageKey={storageKey}
-        onNewDrill={() => {
-          removeSession(storageKey)
-          setShowSetup(true)
-        }}
+        key={`${active.identity.topic}|${active.identity.difficulty}|${active.drill.questions.map((question) => question.id + question.title).join('|')}`}
+        initial={active}
+        store={store}
+        onExit={exitSession}
+        onNewQuestions={() => void generate(active.identity, store.read(active.identity) ?? active)}
       />
     )
   }
+
+  const primaryLabel = generating
+    ? 'Generating drill…'
+    : existingResumable
+      ? 'Resume drill'
+      : existing && !existing.started && !existing.done
+        ? 'Start drill'
+        : existing
+          ? 'Start a new drill'
+          : 'Generate drill'
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
@@ -280,7 +336,7 @@ function DrillFlow({ subject, skill, interviewType }: { subject: string; skill: 
           className="space-y-5"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!generating) void generate()
+            submitPrimary()
           }}
         >
           <div>
@@ -310,15 +366,31 @@ function DrillFlow({ subject, skill, interviewType }: { subject: string; skill: 
               ))}
             </SelectInput>
           </div>
-          {error ? <ErrorState title="Drill not generated" body={error} onRetry={() => void generate()} /> : null}
+          {error ? <ErrorState title="Drill not generated" body={error} onRetry={() => void generate(identity, existing)} /> : null}
+          {existing && !generating ? (
+            <p className="text-sm text-slate-600" data-testid="drill-status">
+              {existing.identity.topic || 'Mixed topics'} · {DIFFICULTY_LABELS[existing.identity.difficulty]}: {sessionStatus(existing)}
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-3">
             <Button type="submit" disabled={generating || !profile}>
-              {generating ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
-              {generating ? 'Generating drill…' : 'Generate drill'}
+              {generating ? (
+                <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />
+              ) : existingResumable ? (
+                <History className="h-4 w-4" aria-hidden />
+              ) : (
+                <Sparkles className="h-4 w-4" aria-hidden />
+              )}
+              {primaryLabel}
             </Button>
-            {saved ? (
-              <Button type="button" variant="outline" disabled={generating} onClick={() => setShowSetup(false)}>
-                Back to current drill
+            {existing && existing.done && !generating ? (
+              <Button type="button" variant="outline" onClick={() => openSession(existing)}>
+                View last recap
+              </Button>
+            ) : null}
+            {existing && !existing.done && !generating ? (
+              <Button type="button" variant="outline" disabled={!profile} onClick={() => void generate(identity, existing)}>
+                Replace with new questions
               </Button>
             ) : null}
           </div>
@@ -327,12 +399,45 @@ function DrillFlow({ subject, skill, interviewType }: { subject: string; skill: 
           ) : null}
         </form>
       </Card>
+      {skillSessions.length > 0 && !generating ? (
+        <Card className="mt-6 p-6">
+          <h2 className="text-base font-semibold text-navy-950">Your {subject} drills</h2>
+          <p className="mt-1 text-sm text-slate-500">Each topic and difficulty keeps its own questions, answers, and timer.</p>
+          <ul className="mt-4 divide-y divide-slate-100">
+            {skillSessions.map((session) => {
+              const resumable = isUnfinished(session)
+              const current =
+                session.identity.topic.toLowerCase() === identity.topic.toLowerCase() &&
+                session.identity.difficulty === identity.difficulty
+              return (
+                <li
+                  key={`${session.identity.topic}|${session.identity.difficulty}`}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  data-testid="drill-session-row"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-navy-950">
+                      {session.identity.topic || 'Mixed topics'}{' '}
+                      <Badge tone={current ? 'navy' : 'slate'}>{DIFFICULTY_LABELS[session.identity.difficulty]}</Badge>
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">{sessionStatus(session)}</p>
+                  </div>
+                  <Button type="button" variant="outline" onClick={() => openSession(session)}>
+                    {resumable ? 'Resume' : session.done || session.started ? 'View recap' : 'Start'}
+                  </Button>
+                </li>
+              )
+            })}
+          </ul>
+        </Card>
+      ) : null}
     </div>
   )
 }
 
 function PracticeHub() {
   const navigate = useNavigate()
+  const store = useDrillStore()
   const [progress, setProgress] = useState<Awaited<ReturnType<typeof getPracticeProgress>> | null>(null)
   const [profile, setProfile] = useState<PracticeProfile | null>(null)
 
@@ -374,8 +479,22 @@ function PracticeHub() {
       : 'No scored sessions yet — your first mock takes about 15 minutes.'
 
   const tiles = skillCards.length > 0
-    ? skillCards.map((card) => ({ key: card.key, title: card.skill, recommended: card.recommended, href: drillPath({ skill: card.skill }) }))
-    : catalogTypes.map((type) => ({ key: type, title: type, recommended: false, href: drillPath({ interviewType: type }) }))
+    ? skillCards.map((card) => ({
+        key: card.key,
+        title: card.skill,
+        skill: card.skill,
+        interviewType: undefined,
+        recommended: card.recommended,
+        href: drillPath({ skill: card.skill }),
+      }))
+    : catalogTypes.map((type) => ({
+        key: type,
+        title: type,
+        skill: undefined,
+        interviewType: type,
+        recommended: false,
+        href: drillPath({ interviewType: type }),
+      }))
 
   return (
     <div className="practice-arena relative isolate overflow-hidden pb-16">
@@ -465,9 +584,21 @@ function PracticeHub() {
               ? [0, 1].map((slot) => <Skeleton key={slot} className="h-40 rounded-xl" />)
               : null}
             {tiles.map((tile) => {
-              const saved = readSavedPractice(drillStorageKey(tile.title))
-              const inProgress = Boolean(saved?.started && !saved.done)
+              const sessions = store.forSkill(tile.title.trim().slice(0, 60))
+              const unfinished = sessions.filter((session) => isUnfinished(session))
+              const saved = unfinished[0] ?? sessions[0] ?? null
+              const inProgress = unfinished.length > 0
               const highlight = inProgress || tile.recommended
+              const href =
+                unfinished.length === 1
+                  ? drillPath({
+                      skill: tile.skill,
+                      interviewType: tile.interviewType,
+                      topic: unfinished[0].identity.topic,
+                      difficulty: unfinished[0].identity.difficulty,
+                      open: true,
+                    })
+                  : tile.href
               return (
                 <div
                   key={tile.key}
@@ -483,7 +614,7 @@ function PracticeHub() {
                   </div>
                   {saved ? (
                     <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-coral-800">
-                      {saved.drill.category} · {DIFFICULTY_LABELS[saved.drill.difficulty]}
+                      {saved.identity.topic || saved.drill.category} · {DIFFICULTY_LABELS[saved.identity.difficulty]}
                     </p>
                   ) : null}
                   <p className="mt-2 flex-1 text-xs leading-5 text-slate-600 line-clamp-2">
@@ -494,9 +625,9 @@ function PracticeHub() {
                     size="sm"
                     fullWidth
                     variant={highlight ? 'primary' : 'outline'}
-                    onClick={() => navigate(tile.href)}
+                    onClick={() => navigate(href)}
                   >
-                    {inProgress ? 'Resume drill' : 'Start drill'}
+                    {inProgress ? (unfinished.length > 1 ? `Resume (${unfinished.length} open)` : 'Resume drill') : 'Start drill'}
                   </Button>
                 </div>
               )
@@ -566,15 +697,18 @@ function AiFeedbackPanel({ feedback }: { feedback: PracticeAiFeedback }) {
 
 function PracticeSession({
   initial,
-  storageKey,
-  onNewDrill,
+  store,
+  onExit,
+  onNewQuestions,
 }: {
   initial: SavedPractice
-  storageKey: string
-  onNewDrill: () => void
+  store: DrillSessionStore
+  onExit: () => void
+  onNewQuestions: () => void
 }) {
   const navigate = useNavigate()
   const drill = initial.drill
+  const identity = initial.identity
   const [started, setStarted] = useState(initial.started)
   const [done, setDone] = useState(initial.done)
   const [index, setIndex] = useState(initial.index)
@@ -608,7 +742,8 @@ function PracticeSession({
 
   useEffect(() => {
     const payload: SavedPractice = {
-      version: 2,
+      version: 3,
+      identity,
       drill,
       started,
       done,
@@ -623,9 +758,10 @@ function PracticeSession({
       reviews,
       feedback,
       endsAt,
+      updatedAt: Date.now(),
     }
-    writeSessionJson(storageKey, payload)
-  }, [drill, storageKey, started, done, index, revealed, notes, checked, answers, languages, structured, recap, reviews, feedback, endsAt])
+    store.write(payload)
+  }, [drill, identity, store, started, done, index, revealed, notes, checked, answers, languages, structured, recap, reviews, feedback, endsAt])
 
   function finishSession() {
     if (finishingRef.current) return
@@ -769,8 +905,8 @@ function PracticeSession({
           </ul>
           <div className="mt-6 flex flex-wrap gap-3">
             <Button onClick={beginSession}>Start {drill.durationMin}-minute session</Button>
-            <Button variant="outline" onClick={onNewDrill}>
-              Generate a different drill
+            <Button variant="outline" onClick={onExit}>
+              Choose a different drill
             </Button>
           </div>
         </Card>
@@ -862,7 +998,7 @@ function PracticeSession({
             </div>
           ) : null}
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-            <Button onClick={onNewDrill}>Practice with new questions</Button>
+            <Button onClick={onNewQuestions}>Practice with new questions</Button>
             <Button variant="outline" onClick={beginSession}>
               Retry these questions
             </Button>

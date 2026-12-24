@@ -190,7 +190,3 @@ export function parseCodeReview(value: unknown): CodeReview | null {
 export function drillHasCoding(drill: PracticeDrill) {
   return drill.questions.some((question) => question.kind === 'coding')
 }
-
-export function drillStorageKey(skill: string) {
-  return `roundone.practice.drill.${skill.trim().toLowerCase().replace(/\s+/g, '-').slice(0, 60)}`
-}
