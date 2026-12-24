@@ -1,5 +1,5 @@
 import type { MatchingPreferences } from '../types.ts'
-import { listPublicServicesFor } from '../services/interviewerPublic.ts'
+import { getPublicInterviewersByIds, listPublicServicesFor } from '../services/interviewerPublic.ts'
 import { resolveMatchingCandidateSkills } from './candidateSkills.ts'
 import { applyPublicServices, type MatchingCatalogPerson } from './catalog.ts'
 import type { MatchResult } from '../types.ts'
@@ -64,6 +64,12 @@ export async function recommendMatchedInterviewers(
     rows = rows.filter((row) => row.interviewerProfileId !== ownInterviewerId)
   }
 
+  // Book uses interviewer_public_directory. Skill RPC can still return unlisted
+  // profiles with slots — hide those so Home/Find never offer a dead Book link.
+  rows = rows.filter((row) => row.isListed)
+  const directory = await getPublicInterviewersByIds(rows.map((row) => row.interviewerProfileId))
+  rows = rows.filter((row) => directory.has(row.interviewerProfileId))
+
   const scan = rows.slice(0, MATCHING_AVAILABILITY_SCAN_LIMIT)
   if (scan.length === 0) return []
 
@@ -99,8 +105,11 @@ export async function enrichRecommendedBooking(
 ): Promise<RecommendedMatch[]> {
   if (recommended.length === 0) return recommended
 
+  const directory = await getPublicInterviewersByIds(recommended.map((item) => item.interviewer.id))
+
   const booking = await Promise.all(
     recommended.map(async (item) => {
+      if (!directory.has(item.interviewer.id)) return 'no_availability' as BookingReadiness
       try {
         return await describeBookingReadiness(item.interviewer, prefs, displayTimezone)
       } catch (error) {

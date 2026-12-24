@@ -8,13 +8,16 @@ import { InterviewerCard, InterviewerCardSkeleton } from '../components/intervie
 import { Button } from '../components/ui/Button.tsx'
 import { EmptyState, ErrorState, SelectInput, TextInput } from '../components/ui/primitives.tsx'
 import { SORT_OPTIONS, type SortOption } from '../data/catalogs.ts'
+import { candidateDisplayTimezone } from '../lib/candidateTimezone.ts'
 import { useAsync } from '../lib/useAsync.ts'
 import { filterInterviewersForCandidateBrowse } from '../matching/browseFilter.ts'
 import { resolveMatchingCandidateSkills } from '../matching/candidateSkills.ts'
 import { loadMatchingCatalog } from '../matching/catalog.ts'
 import { hasMatchingSkills, looksLikeNaturalLanguage, scoreInterviewer } from '../matching/index.ts'
+import { keepInterviewersWithBookableSlots } from '../matching/liveAvailability.ts'
 import { getOwnInterviewerProfileId } from '../services/ownInterviewer.ts'
 import { emptyPreferences, useMatching } from '../state/matching.tsx'
+import { useSession } from '../state/session.tsx'
 import { useToast } from '../state/toast.tsx'
 import type { Interviewer, InterviewerFilters, MatchingPreferences } from '../types.ts'
 
@@ -104,7 +107,9 @@ export function SearchPage() {
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => filtersFromParams(params), [params])
   const { preferences } = useMatching()
+  const { account } = useSession()
   const { pushToast } = useToast()
+  const displayTimezone = candidateDisplayTimezone(account?.profile.timezone)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [compared, setCompared] = useState<Interviewer[]>([])
 
@@ -124,11 +129,17 @@ export function SearchPage() {
     const withoutSelf = ownInterviewerId
       ? catalog.filter((person) => person.id !== ownInterviewerId)
       : catalog
+    const skillMatched = filterInterviewersForCandidateBrowse(withoutSelf, candidateSkills, filters)
+    const prefsForSlots: MatchingPreferences = {
+      ...(preferences ?? emptyPreferences),
+      skills: candidateSkills,
+    }
+    const people = await keepInterviewersWithBookableSlots(skillMatched, prefsForSlots, displayTimezone)
     return {
-      people: filterInterviewersForCandidateBrowse(withoutSelf, candidateSkills, filters),
+      people,
       candidateSkills,
     }
-  }, [params.toString(), sessionSkillsKey])
+  }, [params.toString(), sessionSkillsKey, displayTimezone])
 
   const scorePrefs = useMemo<MatchingPreferences | null>(() => {
     if (state.status !== 'success' || state.data.candidateSkills.length === 0) return null
@@ -217,7 +228,7 @@ export function SearchPage() {
 
       {state.status === 'success' && state.data.candidateSkills.length > 0 ? (
         <p className="mt-4 text-sm text-slate-600">
-          Showing interviewers who share your skills
+          Showing interviewers who share your skills and have an open bookable time
           {state.data.candidateSkills.slice(0, 6).length > 0
             ? `: ${state.data.candidateSkills.slice(0, 6).join(', ')}${state.data.candidateSkills.length > 6 ? '…' : ''}`
             : ''}
@@ -274,8 +285,8 @@ export function SearchPage() {
           ) : null}
           {state.status === 'success' && !needsSkills && visible.length === 0 ? (
             <EmptyState
-              title="No interviewers match these skills"
-              body="Try different skills on Find, or clear extra filters. We still hide profiles with zero skill overlap."
+              title="No bookable interviewers for these skills"
+              body="We only show interviewers who share your skills and have an open time to book. Try different skills, or check again later."
               action={
                 <div className="flex flex-wrap justify-center gap-2">
                   <Link to="/candidate/find">

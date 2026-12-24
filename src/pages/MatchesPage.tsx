@@ -29,9 +29,13 @@ export function MatchesPage() {
     if (state.status !== 'success') return
 
     const skillMatches = state.data
-    setMatches(skillMatches)
-    if (!preferences || skillMatches.length === 0) return
+    if (!preferences || skillMatches.length === 0) {
+      setMatches(skillMatches)
+      return
+    }
 
+    // Wait for live slots — do not flash skill-only cards that cannot be booked.
+    setMatches(null)
     let cancelled = false
     void enrichRecommendedBooking(skillMatches, preferences, displayTimezone).then((next) => {
       if (!cancelled) setMatches(next)
@@ -72,7 +76,7 @@ export function MatchesPage() {
         </div>
       ) : null}
 
-      {ready && state.status === 'loading' && !visible ? (
+      {ready && !visible && state.status !== 'error' ? (
         <div className="mt-4 space-y-3">
           <SkillMatchCardSkeleton />
           <SkillMatchCardSkeleton />
