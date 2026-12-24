@@ -12,6 +12,7 @@ import {
 } from "./practiceDrill.ts";
 import { normalizeSkillVerdicts, readSkillMatchRequest, skillMatchSystemPrompt } from "./atsSkillMatch.ts";
 import { normalizeRelatedSkills, readRelatedSkillsRequest, relatedSkillsSystemPrompt } from "./relatedSkills.ts";
+import { prepareConsentError, readPrepareConsent } from "./prepareConsent.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -1304,6 +1305,9 @@ async function handlePrepare(
     interviewType: readString(inputRow.interviewType ?? inputRow.interview_type, 60),
     resumeText: readString(inputRow.resumeText ?? inputRow.resume_text, 8000),
   };
+  if (prepareConsentError(input.resumeText, readPrepareConsent(body, inputRow))) {
+    return json(400, { error: "consent_required" });
+  }
   if (!input.targetRole && input.skills.length === 0 && !input.resumeText) {
     return json(400, { error: "invalid_body" });
   }

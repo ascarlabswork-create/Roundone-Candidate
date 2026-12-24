@@ -18,7 +18,8 @@ import { CANDIDATE_LEVELS, INTERVIEW_TYPES, TARGET_ROLES } from '../data/catalog
 import { uniqueCandidateSkillWording } from '../matching/skills.ts'
 import { requestPreparationAssist } from '../preparation/aiAssist.ts'
 import {
-  canGeneratePreparation,
+  backgroundConsentRequired,
+  preparationBlocker,
   preparationInputHash,
   practiceHrefFromPreparation,
   type PreparationInput,
@@ -35,6 +36,8 @@ import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.t
 import { useSession } from '../state/session.tsx'
 
 const UNAVAILABLE = 'Preparation suggestions are temporarily unavailable.'
+const CONSENT_NEEDED = 'Tick the box to share your background with AI, or clear the background to generate from your role and skills only.'
+const INPUT_NEEDED = 'Add a target role or at least one skill to generate a study plan.'
 const PREP_CHECKLIST_KEY = 'roundone.prepChecklist'
 
 const DEFAULT_CHECKLIST = [
@@ -248,18 +251,19 @@ export function PreparationPage() {
 
   async function generate(event?: FormEvent) {
     event?.preventDefault()
-    if (busy || submittingRef.current || !preparationConsent || !canGeneratePreparation(input)) return
+    if (busy || submittingRef.current || preparationBlocker(input, preparationConsent)) return
     const hash = preparationInputHash(input)
     submittingRef.current = true
     setBusy(true)
     setError(null)
-    const next = await requestPreparationAssist(input, hash)
+    const outcome = await requestPreparationAssist(input, hash, preparationConsent)
     submittingRef.current = false
     setBusy(false)
-    if (!next) {
-      setError(UNAVAILABLE)
+    if (!outcome.ok) {
+      setError(outcome.reason === 'consent_required' ? CONSENT_NEEDED : UNAVAILABLE)
       return
     }
+    const next = outcome.result
     setResult(next)
     setResultHash(hash)
     writeSavedPreparation({
@@ -279,7 +283,14 @@ export function PreparationPage() {
     setChecked([])
   }
 
-  const canGenerate = canGeneratePreparation(input)
+  const blocker = preparationBlocker(input, preparationConsent)
+  const hasBackground = backgroundConsentRequired(input)
+
+  function setBackground(text: string) {
+    // Clearing the background withdraws consent; adding text again asks again.
+    if (!text.trim()) setPreparationConsent(false)
+    setInput({ ...input, resumeText: text.slice(0, 8000) })
+  }
   const stale = Boolean(result && resultHash && resultHash !== preparationInputHash(input))
   const checklistDone = checklist.length > 0 ? Math.round((checked.length / checklist.length) * 100) : 0
 
@@ -416,19 +427,37 @@ export function PreparationPage() {
               id="prep-resume"
               className="min-h-40"
               value={input.resumeText}
-              onChange={(event) => setInput({ ...input, resumeText: event.target.value.slice(0, 8000) })}
-              placeholder="Paste relevant experience, projects, or skills. This stays private to your account session and is only sent to the secure preparation endpoint."
+              onChange={(event) => setBackground(event.target.value)}
+              placeholder="Paste relevant experience, projects, or skills. Leave empty to plan from your role and skills only."
             />
             <p className="mt-1 text-xs text-slate-500">{input.resumeText.trim().length}/8000 · Not stored as a public document.</p>
           </div>
 
-          <DataUseConsent id="preparation-consent" checked={preparationConsent} onChange={setPreparationConsent}>
-            I agree to send this preparation text for optional AI suggestions. Nothing is saved to my public profile.{' '}
-            <Link to="/privacy" className="underline">
-              Privacy Policy
-            </Link>
-          </DataUseConsent>
+          <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3 text-xs leading-5 text-slate-600" data-testid="prep-ai-sharing">
+            <p className="font-semibold text-navy-950">What is shared with AI</p>
+            <p className="mt-1">
+              Generating sends your target role, experience level, interview round and skills to our AI provider to build this plan.{' '}
+              {hasBackground
+                ? 'Your background text is sent only if you agree below.'
+                : 'No background text is sent because the field is empty.'}{' '}
+              Nothing is saved to your public profile.{' '}
+              <Link to="/privacy" className="underline">
+                Privacy Policy
+              </Link>
+            </p>
+          </div>
 
+          {hasBackground ? (
+            <DataUseConsent id="preparation-consent" checked={preparationConsent} onChange={setPreparationConsent}>
+              I agree to share the background text above with AI to tailor this study plan.
+            </DataUseConsent>
+          ) : null}
+
+          {blocker && !busy ? (
+            <p className="text-sm text-slate-600" data-testid="prep-blocker">
+              {blocker === 'needs_consent' ? CONSENT_NEEDED : INPUT_NEEDED}
+            </p>
+          ) : null}
           {error ? <p className="text-sm text-red-700">{error}</p> : null}
           {stale ? <p className="text-sm text-amber-800">Your brief changed. Regenerate to refresh the study plan.</p> : null}
 
@@ -438,7 +467,7 @@ export function PreparationPage() {
                 Clear suggestions
               </Button>
             ) : null}
-            <Button type="submit" disabled={!canGenerate || !preparationConsent || busy} className="prep-generate-glow">
+            <Button type="submit" disabled={Boolean(blocker) || busy} className="prep-generate-glow">
               {busy ? (
                 <span className="inline-flex items-center gap-2">
                   <Sparkles className="h-4 w-4 prep-spin-slow" aria-hidden />

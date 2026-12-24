@@ -80,6 +80,32 @@ export function canGeneratePreparation(input: PreparationInput) {
   return Boolean(input.targetRole.trim() || input.skills.length > 0 || input.resumeText.trim().length >= 40)
 }
 
+/** Background text is optional; only sharing it needs consent. Mirrors the server's prepareConsentError. */
+export function backgroundConsentRequired(input: PreparationInput) {
+  return input.resumeText.trim().length > 0
+}
+
+export type PreparationBlocker = 'needs_consent' | 'needs_input' | null
+
+export function preparationBlocker(input: PreparationInput, backgroundConsent: boolean): PreparationBlocker {
+  if (backgroundConsentRequired(input) && !backgroundConsent) return 'needs_consent'
+  if (!canGeneratePreparation(input)) return 'needs_input'
+  return null
+}
+
+/** What is sent to AI. Background text is included only with consent. */
+export function preparationRequestInput(input: PreparationInput, backgroundConsent: boolean) {
+  const share = backgroundConsent && backgroundConsentRequired(input)
+  return {
+    targetRole: input.targetRole.trim().slice(0, 80),
+    experienceLevel: input.experienceLevel.trim().slice(0, 40),
+    skills: input.skills.map((skill) => skill.trim()).filter(Boolean).slice(0, 12),
+    interviewType: input.interviewType.trim().slice(0, 60),
+    resumeText: share ? input.resumeText.trim().slice(0, PREPARATION_RESUME_MAX) : '',
+    backgroundConsent: share,
+  }
+}
+
 export function parsePreparationResult(value: unknown): PreparationResult | null {
   const row = asRecord(value)
   if (!row) return null

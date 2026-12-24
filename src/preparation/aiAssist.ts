@@ -4,11 +4,16 @@ import {
   PREPARATION_AI_MODE,
   PREPARATION_TIMEOUT_MS,
   parsePreparationResult,
+  preparationRequestInput,
   type PreparationInput,
   type PreparationResult,
 } from './aiModel.ts'
 
 const memoryCache = new Map<string, PreparationResult>()
+
+export type PreparationAssistOutcome =
+  | { ok: true; result: PreparationResult }
+  | { ok: false; reason: 'consent_required' | 'unavailable' }
 
 function withTimeout<T>(promise: Promise<T>, ms: number) {
   return new Promise<T>((resolve, reject) => {
@@ -30,40 +35,46 @@ function failedResult(data: unknown) {
   return typeof data === 'object' && data != null && 'error' in data && !('profile_summary' in data) && !('profileSummary' in data)
 }
 
+async function errorCode(error: unknown) {
+  const context = (error as { context?: { json?: () => Promise<unknown> } } | null)?.context
+  if (!context?.json) return null
+  try {
+    const body = (await context.json()) as { error?: unknown } | null
+    return typeof body?.error === 'string' ? body.error : null
+  } catch {
+    return null
+  }
+}
+
 export async function requestPreparationAssist(
   input: PreparationInput,
   cacheKey: string,
-): Promise<PreparationResult | null> {
-  const cached = memoryCache.get(cacheKey)
-  if (cached) return cached
+  backgroundConsent: boolean,
+): Promise<PreparationAssistOutcome> {
+  const payload = preparationRequestInput(input, backgroundConsent)
+  const key = `${cacheKey}|${payload.backgroundConsent ? 'bg' : 'no-bg'}`
+  const cached = memoryCache.get(key)
+  if (cached) return { ok: true, result: cached }
 
   try {
     const invoke = supabase.functions.invoke(PREPARATION_AI_FUNCTION, {
-      body: {
-        mode: PREPARATION_AI_MODE,
-        input: {
-          targetRole: input.targetRole.trim().slice(0, 80),
-          experienceLevel: input.experienceLevel.trim().slice(0, 40),
-          skills: input.skills.map((skill) => skill.trim()).filter(Boolean).slice(0, 12),
-          interviewType: input.interviewType.trim().slice(0, 60),
-          resumeText: input.resumeText.trim().slice(0, 8000),
-        },
-      },
+      body: { mode: PREPARATION_AI_MODE, input: payload },
     })
     const { data, error } = await withTimeout(invoke, PREPARATION_TIMEOUT_MS)
+    if (error && (await errorCode(error)) === 'consent_required') return { ok: false, reason: 'consent_required' }
     if (error || data == null || failedResult(data)) {
       console.error('preparation assist failed')
-      return null
+      return { ok: false, reason: 'unavailable' }
     }
     const parsed = parsePreparationResult(data)
     if (!parsed) {
       console.error('preparation assist validation failed')
-      return null
+      return { ok: false, reason: 'unavailable' }
     }
-    memoryCache.set(cacheKey, parsed)
-    return parsed
+    memoryCache.set(key, parsed)
+    return { ok: true, result: parsed }
   } catch (error) {
     console.error('preparation assist unavailable', error instanceof Error ? error.message : 'error')
-    return null
+    return { ok: false, reason: 'unavailable' }
   }
 }
