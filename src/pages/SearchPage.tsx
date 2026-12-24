@@ -1,5 +1,5 @@
 import { Search, SlidersHorizontal } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useBodyScrollLock } from '../lib/bodyScrollLock.ts'
 import { Link, useSearchParams } from 'react-router-dom'
 import { COMPARE_MAX, ComparePanel } from '../components/interviewer/ComparePanel.tsx'
@@ -14,7 +14,16 @@ import { filterInterviewersForCandidateBrowse } from '../matching/browseFilter.t
 import { resolveMatchingCandidateSkills } from '../matching/candidateSkills.ts'
 import { loadMatchingCatalog } from '../matching/catalog.ts'
 import { hasMatchingSkills, looksLikeNaturalLanguage, scoreInterviewer } from '../matching/index.ts'
-import { keepInterviewersWithBookableSlots } from '../matching/liveAvailability.ts'
+import { FindNoResults } from '../components/matching/FindNoResults.tsx'
+import { alternativeDates, classifyFindOutcome, type AvailabilityCheck } from '../matching/findAlternatives.ts'
+import {
+  loadFindAlternatives,
+  type FindAlternatives,
+  type MatchedInterviewerSkills,
+} from '../matching/findAlternativesLive.ts'
+import { inspectAvailabilityFor } from '../matching/liveAvailability.ts'
+import { skillsMatch } from '../matching/skillCanonical.ts'
+import { isCanonicalSkillDuplicate } from '../matching/skills.ts'
 import { getOwnInterviewerProfileId } from '../services/ownInterviewer.ts'
 import { emptyPreferences, useMatching } from '../state/matching.tsx'
 import { useSession } from '../state/session.tsx'
@@ -101,12 +110,29 @@ function sortInterviewers(
 type BrowseCatalog = {
   people: Interviewer[]
   candidateSkills: string[]
+  /** Skill matches before the open-slot filter, with each calendar result. */
+  matched: MatchedInterviewerSkills[]
+  checks: AvailabilityCheck[]
+}
+
+function hasExtraFilters(filters: InterviewerFilters) {
+  return Boolean(
+    filters.query ||
+      filters.companies.length ||
+      filters.languages.length ||
+      filters.experience ||
+      filters.price ||
+      filters.rating ||
+      filters.availability ||
+      filters.verifiedOnly ||
+      filters.onlineOnly,
+  )
 }
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => filtersFromParams(params), [params])
-  const { preferences } = useMatching()
+  const { preferences, setPreferences } = useMatching()
   const { account } = useSession()
   const { pushToast } = useToast()
   const displayTimezone = candidateDisplayTimezone(account?.profile.timezone)
@@ -116,11 +142,13 @@ export function SearchPage() {
   useBodyScrollLock(drawerOpen)
 
   const sessionSkillsKey = JSON.stringify(preferences?.skills ?? [])
+  const preferredRangeKey = `${preferences?.preferredDate ?? ''}|${preferences?.preferredDateEnd ?? ''}`
+  const [retryNonce, setRetryNonce] = useState(0)
   const state = useAsync(async (): Promise<BrowseCatalog> => {
     const sessionSkills = filters.skills.length > 0 ? filters.skills : (preferences?.skills ?? [])
     const candidateSkills = await resolveMatchingCandidateSkills(sessionSkills)
     if (candidateSkills.length === 0) {
-      return { people: [], candidateSkills }
+      return { people: [], candidateSkills, matched: [], checks: [] }
     }
     const [catalog, ownInterviewerId] = await Promise.all([
       loadMatchingCatalog(),
@@ -134,12 +162,46 @@ export function SearchPage() {
       ...(preferences ?? emptyPreferences),
       skills: candidateSkills,
     }
-    const people = await keepInterviewersWithBookableSlots(skillMatched, prefsForSlots, displayTimezone)
+    const checks = await inspectAvailabilityFor(skillMatched, prefsForSlots, displayTimezone)
     return {
-      people,
+      people: skillMatched.filter((_, index) => checks[index]?.readiness === 'ready'),
       candidateSkills,
+      matched: skillMatched.map((person) => ({
+        interviewerId: person.id,
+        skills: person.skills,
+        matchedSkills: person.skills.filter((skill) => candidateSkills.some((wanted) => skillsMatch(wanted, skill))),
+      })),
+      checks,
     }
-  }, [params.toString(), sessionSkillsKey, displayTimezone])
+  }, [params.toString(), sessionSkillsKey, preferredRangeKey, displayTimezone, retryNonce])
+
+  const outcome = state.status === 'success' ? classifyFindOutcome(state.data.checks) : null
+  const showAlternatives =
+    state.status === 'success' && state.data.candidateSkills.length > 0 && state.data.people.length === 0
+  const dates = useMemo(
+    () => (state.status === 'success' ? alternativeDates(state.data.checks, displayTimezone) : []),
+    [state, displayTimezone],
+  )
+  const [alternatives, setAlternatives] = useState<FindAlternatives | 'loading' | null>(null)
+  useEffect(() => {
+    if (!showAlternatives || state.status !== 'success') {
+      setAlternatives(null)
+      return
+    }
+    let cancelled = false
+    setAlternatives('loading')
+    void loadFindAlternatives({
+      selected: state.data.candidateSkills,
+      matched: state.data.matched,
+      prefs: { ...(preferences ?? emptyPreferences), skills: state.data.candidateSkills },
+      displayTimezone,
+    }).then((found) => {
+      if (!cancelled) setAlternatives(found)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [showAlternatives, state, preferences, displayTimezone])
 
   const scorePrefs = useMemo<MatchingPreferences | null>(() => {
     if (state.status !== 'success' || state.data.candidateSkills.length === 0) return null
@@ -271,7 +333,15 @@ export function SearchPage() {
               <InterviewerCardSkeleton />
             </>
           ) : null}
-          {state.status === 'error' ? <ErrorState body={state.error} /> : null}
+          {state.status === 'error' ? (
+            <div data-outcome="search_error">
+              <ErrorState
+                title="Couldn't load interviewers"
+                body={`${state.error || 'The interviewer search failed.'} Your skills were not the problem — please try again.`}
+                onRetry={() => setRetryNonce((value) => value + 1)}
+              />
+            </div>
+          ) : null}
           {needsSkills ? (
             <EmptyState
               title="Add skills to browse interviewers"
@@ -283,31 +353,41 @@ export function SearchPage() {
               }
             />
           ) : null}
-          {state.status === 'success' && !needsSkills && visible.length === 0 ? (
-            <EmptyState
-              title="No bookable interviewers for these skills"
-              body="We only show interviewers who share your skills and have an open time to book. Try different skills, or check again later."
-              action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Link to="/candidate/find">
-                    <Button>Edit skills</Button>
-                  </Link>
+          {state.status === 'success' && !needsSkills && visible.length === 0 && outcome && outcome.kind !== 'bookable' ? (
+            <FindNoResults
+              outcome={outcome}
+              skills={state.data.candidateSkills}
+              hasDateRange={Boolean(preferences?.preferredDate)}
+              dates={dates}
+              alternatives={alternatives}
+              note={hasExtraFilters(filters) ? 'Your extra filters may be hiding interviewers — clear them to see everyone who matches.' : undefined}
+              extraAction={
+                hasExtraFilters(filters) ? (
                   <Button
+                    size="sm"
                     variant="outline"
                     onClick={() =>
-                      setParams(
-                        filtersToParams({
-                          ...defaultFilters,
-                          skills: state.data.candidateSkills,
-                        }),
-                        { replace: true, preventScrollReset: true },
-                      )
+                      setParams(filtersToParams({ ...defaultFilters, skills: state.data.candidateSkills }), {
+                        replace: true,
+                        preventScrollReset: true,
+                      })
                     }
                   >
                     Clear extra filters
                   </Button>
-                </div>
+                ) : null
               }
+              onUseDate={(date) =>
+                setPreferences({ ...(preferences ?? emptyPreferences), preferredDate: date, preferredDateEnd: date })
+              }
+              onClearDates={() =>
+                setPreferences({ ...(preferences ?? emptyPreferences), preferredDate: '', preferredDateEnd: '' })
+              }
+              onAddSkill={(skill) => {
+                if (isCanonicalSkillDuplicate(state.data.candidateSkills, skill)) return
+                updateFilters({ ...filters, skills: [...state.data.candidateSkills, skill] })
+              }}
+              onRetry={() => setRetryNonce((value) => value + 1)}
             />
           ) : null}
           {visible.map((person) => (

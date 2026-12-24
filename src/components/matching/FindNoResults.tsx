@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { AlternativeDate, FindOutcome } from '../../matching/findAlternatives.ts'
 import { practiceLinks } from '../../matching/findAlternatives.ts'
@@ -70,7 +71,11 @@ export function FindNoResults({
   onClearDates,
   onAddSkill,
   onRetry,
+  note,
+  extraAction,
 }: {
+  note?: string
+  extraAction?: ReactNode
   outcome: FindOutcome
   skills: string[]
   hasDateRange: boolean
@@ -89,6 +94,7 @@ export function FindNoResults({
     <div className="mt-5 space-y-4" data-testid="find-no-results">
       <section className="rounded-2xl border border-black/[0.06] bg-white p-4 sm:p-5">
         <Headline outcome={outcome} skills={skills} hasDateRange={hasDateRange} />
+        {note ? <p className="mt-2 text-sm text-slate-600">{note}</p> : null}
         {uncheckedCount > 0 ? (
           <p className="mt-2 text-sm text-amber-800">
             We also couldn't load {plural(uncheckedCount, 'calendar', 'calendars')}, so there may be more open times.
@@ -110,6 +116,7 @@ export function FindNoResults({
               Search any date
             </Button>
           ) : null}
+          {extraAction}
         </div>
       </section>
 

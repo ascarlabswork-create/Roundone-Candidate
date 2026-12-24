@@ -83,9 +83,19 @@ async function requestRelatedSkills(skills: string[], vocabulary: string[]) {
  * Alternatives when nobody matching the selected skills can be booked: related skills that
  * have a bookable interviewer right now, and those interviewers. Selected skills are never changed.
  */
+export type MatchedInterviewerSkills = { interviewerId: string; skills: string[]; matchedSkills: string[] }
+
+export function matchedSkillsOf(matches: RecommendedMatch[]): MatchedInterviewerSkills[] {
+  return matches.map((item) => ({
+    interviewerId: item.interviewer.id,
+    skills: item.interviewer.skills,
+    matchedSkills: item.match.skillMatch?.matchedSkills ?? [],
+  }))
+}
+
 export async function loadFindAlternatives(input: {
   selected: string[]
-  matched: RecommendedMatch[]
+  matched: MatchedInterviewerSkills[]
   prefs: MatchingPreferences
   displayTimezone?: string | null
 }): Promise<FindAlternatives> {
@@ -97,15 +107,12 @@ export async function loadFindAlternatives(input: {
     const candidates = rankRelatedSkills({
       selected: input.selected,
       aiSkills,
-      matchedInterviewers: input.matched.map((item) => ({
-        matchedSkills: item.match.skillMatch?.matchedSkills ?? [],
-        skills: item.interviewer.skills,
-      })),
+      matchedInterviewers: input.matched,
       vocabulary,
     })
     if (candidates.length === 0) return empty
 
-    const alreadyMatched = new Set(input.matched.map((item) => item.interviewer.id))
+    const alreadyMatched = new Set(input.matched.map((item) => item.interviewerId))
     const rows = (await matchInterviewersBySkills(candidates.map((item) => item.skill)))
       .filter((row) => !alreadyMatched.has(row.interviewerProfileId))
       .slice(0, RELATED_SCAN_LIMIT)

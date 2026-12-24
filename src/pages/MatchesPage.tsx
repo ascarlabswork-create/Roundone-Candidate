@@ -10,6 +10,7 @@ import { recommendMatchedInterviewers } from '../matching/index.ts'
 import { alternativeDates } from '../matching/findAlternatives.ts'
 import {
   loadFindAlternatives,
+  matchedSkillsOf,
   resolveFindResults,
   type FindAlternatives,
   type FindResults,
@@ -54,7 +55,7 @@ export function MatchesPage() {
       setAlternatives('loading')
       void loadFindAlternatives({
         selected: searchedSkills,
-        matched: state.data ?? [],
+        matched: matchedSkillsOf(state.data ?? []),
         prefs: preferences,
         displayTimezone,
       }).then((found) => {
