@@ -168,7 +168,6 @@ export async function matchInterviewersForJob(input: {
   // Safety net: drop zero-overlap rows and the signed-in user's own interviewer persona.
   const results = parsed.results.filter(
     (row) =>
-      row.isListed &&
       row.matchedJobSkills.length > 0 &&
       (!ownInterviewerId || row.interviewerProfileId !== ownInterviewerId),
   )
