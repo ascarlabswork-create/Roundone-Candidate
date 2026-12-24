@@ -1,4 +1,11 @@
-import { buildResumeIndex, classifySkill, definedAbbreviations, mergeSemanticVerdicts, type SkillMatch } from './skillEquivalence.ts'
+import {
+  buildResumeIndex,
+  classifySkill,
+  definedAbbreviations,
+  groundedEvidence,
+  mergeSemanticVerdicts,
+  type SkillMatch,
+} from './skillEquivalence.ts'
 import { evaluateJdMatch } from './atsCheck.ts'
 import { buildAtsFullReport } from './atsReport.ts'
 
@@ -176,6 +183,95 @@ expect(defs.some((item) => item.short === 'SEO' && item.long === 'Search Engine 
   const report = buildAtsFullReport(abapResume, `${abapJd}\nAlso: ABAP RAP for new apps.`, 'SAP ABAP Developer')
   expect(!report.issues.some((issue) => issue.id === 'jd-missing-sap-abap'), 'No "Missing for this JD: SAP ABAP" issue')
   expect((report.fitScore ?? 0) >= 60, `Fit score is not dragged down by a false gap (${report.fitScore})`)
+}
+
+// Unrelated words never combine into a skill: they must form one phrase in the resume.
+{
+  const neverEquivalent: [string, string, string][] = [
+    ['Skills: SQL, Server administration, Linux', 'SQL Server', 'Separate list items "SQL" and "Server"'],
+    ['Skills: React, Node.js\nLanguages: English, Native Hindi speaker', 'React Native', '"Native" from a languages line'],
+    ['Skills: Google Ads, Cloud Functions', 'Google Cloud', 'Google and Cloud from different products'],
+    ['Worked in a machine shop; learning CAD at night', 'Machine Learning', 'Machine and learning in different clauses'],
+    ['Data entry clerk. Science teacher for 3 years', 'Data Science', 'Data and science across sentences'],
+    ['Improved Team Dynamics across squads', 'Microsoft Dynamics', '"Team Dynamics" is not the Microsoft product'],
+    ['Spring 2020 internship at Acme', 'Spring Boot', '"Spring 2020" is a season'],
+    ['Skills: Power BI, Apps Script', 'Power Apps', 'Power and Apps from different products'],
+    ['Handled accounts receivable, payable reports', 'Accounts Payable', 'Accounts receivable is not accounts payable'],
+    ['Critical thinking, care coordination, nursing documentation', 'Critical Care Nursing', 'Three unrelated list items'],
+    ['Managed financial reporting and modeling for clients', 'Financial Modeling', 'Words joined only by "and"'],
+    ['Contract role at a law firm', 'Contract Law', 'Contract job at a law firm'],
+    ['Object storage, oriented towards ABAP teams', 'Object-Oriented ABAP', 'Words across a comma'],
+    ['Skills: OO, ABAP', 'OO ABAP', 'Initialism split by a comma'],
+    ['Test cases, driven development culture', 'Test-Driven Development', 'Words across a comma'],
+    ['Sales and Marketing Cloud migration', 'Salesforce Marketing Cloud', 'Sales is not Salesforce'],
+    ['Talent pool, acquisition targets', 'Talent Acquisition', 'Talent pool and M&A acquisitions'],
+    ['Brand awareness campaigns; search rankings improved', 'Brand Search', 'Marketing words across clauses'],
+    ['Patient care plans. Intensive scheduling workload', 'Intensive Care', 'Healthcare words across sentences'],
+  ]
+  for (const [resume, skill, why] of neverEquivalent) {
+    const result = classifySkill(skill, buildResumeIndex(resume))
+    expect(result.kind !== 'equivalent' && result.kind !== 'exact', `${skill} not matched: ${why} (got ${result.kind} via "${result.evidence}")`)
+  }
+
+  const neverPresent: [string, string, string][] = [
+    ['Built SPAs in JavaScript and TypeScript', 'Java', 'Java is not JavaScript'],
+    ['Skills: Java, Spring Boot', 'JavaScript', 'JavaScript is not Java'],
+    ['Skills: NoSQL, MongoDB', 'SQL', 'NoSQL is not SQL'],
+    ['Go-to person for Google Workspace', 'Go', '"Go-to" is not Go'],
+    ['Led R&D for sensors', 'R', '"R&D" is not R'],
+    ['Graduated with Grade C in physics', 'C', 'A grade is not the C language'],
+    ['Designed for scalability', 'Scala', 'Scalability is not Scala'],
+    ['Skills: C#, .NET', 'C', 'C# is not C'],
+    ['Skills: C++, Qt', 'C', 'C++ is not C'],
+    ['Critical thinking and teamwork', 'Critical Care Nursing', 'Generic first word is not a nursing skill'],
+    ['Contract role at a law firm', 'Contract Law', 'Generic first word is not a legal skill'],
+    ['Talent pool, acquisition targets', 'Talent Acquisition', 'Generic first word is not an HR skill'],
+  ]
+  for (const [resume, skill, why] of neverPresent) {
+    const result = classifySkill(skill, buildResumeIndex(resume))
+    expect(result.kind === 'missing', `${skill} stays missing: ${why} (got ${result.kind} via "${result.evidence}")`)
+  }
+}
+
+// Real mentions still match after the stricter phrase checks.
+{
+  const stillMatches: [string, string, SkillMatch['kind'], string][] = [
+    ['Skills: Go, Rust, Python', 'Go', 'exact', 'Go in a skills list'],
+    ['Built payment services in Go and gRPC', 'Go', 'exact', 'Go after "in"'],
+    ['Statistical analysis in R and Python', 'R', 'exact', 'R after "in"'],
+    ['Skills: C, C++, Embedded Linux', 'C', 'exact', 'C in a skills list'],
+    ['Firmware written in C programming language', 'C', 'exact', 'C followed by "programming"'],
+    ['Administered Microsoft SQL Server 2019 clusters', 'SQL Server', 'exact', 'Version year after a product name'],
+    ['Built mobile apps with React Native and Expo', 'React Native', 'exact', 'React Native as one phrase'],
+    ['Critical care nursing in a 20-bed ICU', 'Critical Care Nursing', 'exact', 'Healthcare phrase'],
+    ['Accounts payable processing for 300 vendors', 'Accounts Payable', 'exact', 'Finance phrase'],
+    ['Contract law and commercial litigation', 'Contract Law', 'exact', 'Legal phrase'],
+    ['Talent acquisition partner for tech hiring', 'Talent Acquisition', 'exact', 'HR phrase'],
+    ['Built machine-learning models for churn', 'Machine Learning', 'equivalent', 'Hyphenated phrase'],
+    ['Wrote Object Oriented ABAP reports', 'Object-Oriented ABAP', 'equivalent', 'Unhyphenated phrase'],
+    ['Practised test driven development with Jest', 'Test-Driven Development', 'equivalent', 'Unhyphenated lowercase phrase'],
+    ['Skills: ABAP Objects, BAPI', 'Object-Oriented ABAP', 'equivalent', 'ABAP Objects still proves OO ABAP'],
+    ['Built apps on the Spring framework', 'Spring Boot', 'related', 'Spring framework is related to Spring Boot'],
+    ['Skills: Risk, compliance, audit', 'Risk Management', 'related', 'Risk listed on its own is related'],
+  ]
+  for (const [resume, skill, kind, why] of stillMatches) {
+    const result = classifySkill(skill, buildResumeIndex(resume))
+    expect(result.kind === kind, `${skill} is ${kind}: ${why} (got ${result.kind} via "${result.evidence}")`)
+  }
+}
+
+// AI evidence must be a whole-word quote: "Java" is not grounded by "JavaScript".
+{
+  expect(!groundedEvidence('Built SPAs in JavaScript', 'Java'), 'Java is not grounded inside JavaScript')
+  expect(groundedEvidence('Built SPAs in JavaScript', 'JavaScript'), 'Whole-word evidence is grounded')
+  expect(!groundedEvidence('Skills: NoSQL', 'SQL'), 'SQL is not grounded inside NoSQL')
+  expect(groundedEvidence('Skills: C#, .NET', 'C#'), 'Symbol-ending evidence is grounded')
+  const [javaVerdict] = mergeSemanticVerdicts(
+    [{ skill: 'Java', kind: 'missing', evidence: null, reason: '', source: 'rules' }],
+    [{ skill: 'Java', kind: 'equivalent', evidence: 'Java', reason: 'confused with JavaScript' }],
+    'Built SPAs in JavaScript',
+  )
+  expect(javaVerdict.kind === 'missing', 'AI cannot claim Java from JavaScript')
 }
 
 if (failures.length > 0) throw new Error(`skillEquivalence checks failed:\n- ${failures.join('\n- ')}`)

@@ -253,39 +253,119 @@ const ACTIVITY_WORDS = new Set([
   'operations', 'maintenance', 'optimization', 'optimisation', 'customization', 'customisation', 'consulting',
 ])
 
+/** Words that may sit inside one skill phrase without changing it: "ABAP on HANA", "object oriented ABAP". */
+function bridgeWord(token: Token) {
+  if (token.key === 'and' || token.key === 'or' || token.key === '&') return false
+  return STOPWORDS.has(token.key) || OPTIONAL_MODIFIERS.has(token.key) || QUALIFIERS.has(token.key)
+}
+
+const YEAR = /^(?:19|20)\d{2}$/
+
 /**
- * Find all `needles` within a tight window; returns the window bounds or null.
- * Case only matters for one-word skills — multi-word co-occurrence is already specific.
+ * A one-word hit must read as the skill in context:
+ * "Spring 2020 internship" is a season, and "Team Dynamics" is not Microsoft Dynamics.
  */
-function findTogether(tokens: Token[], needles: Token[], slack: number) {
-  if (needles.length === 0) return null
-  const strict = needles.length === 1
-  const first = needles[0]
-  for (const anchor of tokens) {
-    if (anchor.stem !== first.stem || (strict && !caseCompatible(first, anchor))) continue
-    let lo = anchor.index
-    let hi = anchor.index
-    let ok = true
-    for (const needle of needles.slice(1)) {
-      const from = Math.max(0, anchor.index - needles.length - slack)
-      const to = Math.min(tokens.length - 1, anchor.index + needles.length + slack)
-      let hit: Token | null = null
-      for (let i = from; i <= to; i += 1) {
-        if (tokens[i].stem === needle.stem) {
-          hit = tokens[i]
-          break
-        }
-      }
-      if (!hit) {
-        ok = false
-        break
-      }
-      lo = Math.min(lo, hit.index)
-      hi = Math.max(hi, hit.index)
-    }
-    if (ok) return { lo, hi }
+function namedInContext(index: ResumeIndex, hit: Token, stripped: boolean) {
+  const { tokens, text } = index
+  const next = tokens[hit.index + 1]
+  if (next && adjoining(text, hit, next) && YEAR.test(next.key)) return false
+  const prev = tokens[hit.index - 1]
+  if (
+    stripped &&
+    prev &&
+    adjoining(text, prev, hit) &&
+    /^[A-Z]/.test(prev.surface) &&
+    !QUALIFIERS.has(prev.key) &&
+    !VENDOR_PREFIXES.has(prev.key) &&
+    !STOPWORDS.has(prev.key) &&
+    !/^[A-Z0-9]+$/.test(prev.surface)
+  ) {
+    return false
+  }
+  return true
+}
+
+/**
+ * A lone base word only hints at a related skill when the resume names it as a thing of its own:
+ * "AWS", "in React", "Risk, compliance" — not "Critical thinking", "Contract role", "Talent pool".
+ */
+function namedOnItsOwn(index: ResumeIndex, hit: Token) {
+  if (strongToken(hit)) return true
+  const { tokens, text } = index
+  const next = tokens[hit.index + 1]
+  const joined = next != null && adjoining(text, hit, next)
+  if (!joined || STOPWORDS.has(next.key) || QUALIFIERS.has(next.key) || ACTIVITY_WORDS.has(next.key)) return true
+  const prev = tokens[hit.index - 1]
+  const opensSentence = !prev || /[.!?\n•]/.test(text.slice(prev.end, hit.start))
+  return hit.capitalized && !opensSentence
+}
+
+const SHORT_SKILL_LEADS = new Set(['in', 'using', 'with', 'and', 'or', 'of', 'on', 'for', 'via'])
+const LANGUAGE_NOUNS = /^(?:programming|language|lang|scripts?|scripting|code|coding|developer|development)$/
+
+/**
+ * C, R, Go: capitalized, standalone (not "R&D", "Go-to", "C++"), and used as a skill —
+ * in a list, after "in / using / with / and", or followed by "programming / language".
+ */
+function shortSkillMention(index: ResumeIndex, skill: Token) {
+  const { tokens, text } = index
+  for (const token of tokens) {
+    if (token.key !== skill.key || !/^[A-Z]/.test(token.surface)) continue
+    const before = token.start > 0 ? text[token.start - 1] : ' '
+    const after = text[token.end] ?? ' '
+    if (!/[\s,;:|(/]/.test(before)) continue
+    if (/[-&'’+#@]/.test(after) || (after === '.' && /[A-Za-z]/.test(text[token.end + 1] ?? ''))) continue
+    const prev = tokens[token.index - 1]
+    const next = tokens[token.index + 1]
+    const listed = token.listed || /[,;|:]\s*$/.test(text.slice(Math.max(0, token.start - 3), token.start)) || after === ','
+    const leadIn = prev != null && SHORT_SKILL_LEADS.has(prev.key) && adjoining(text, prev, token)
+    const languageNext = next != null && LANGUAGE_NOUNS.test(next.key) && adjoining(text, token, next)
+    if (listed || leadIn || languageNext) return token
   }
   return null
+}
+
+/**
+ * Find all `needles` as ONE phrase: adjacent tokens (any order) with only spaces or hyphens between,
+ * plus at most `maxBridges` linking words. Commas, line breaks, "and", or unrelated words in between
+ * mean the words belong to different things ("SQL, Server administration" is not SQL Server).
+ */
+function findTogether(index: ResumeIndex, needles: Token[], maxBridges: number, stripped = false) {
+  if (needles.length === 0) return null
+  const { tokens, text } = index
+  const want = needles.map((needle) => needle.stem)
+  if (needles.length === 1) {
+    const hit = tokens.find(
+      (token) => token.stem === want[0] && caseCompatible(needles[0], token) && namedInContext(index, token, stripped),
+    )
+    return hit ? { lo: hit.index, hi: hit.index } : null
+  }
+  const span = needles.length + maxBridges
+  for (const anchor of tokens) {
+    if (anchor.stem !== want[0]) continue
+    for (let lo = Math.max(0, anchor.index - span + 1); lo <= anchor.index; lo += 1) {
+      for (let hi = anchor.index; hi < Math.min(tokens.length, lo + span); hi += 1) {
+        let ok = true
+        for (let i = lo; i < hi && ok; i += 1) ok = adjoining(text, tokens[i], tokens[i + 1])
+        if (!ok) break
+        const remaining = [...want]
+        let bridges = 0
+        for (let i = lo; i <= hi && ok; i += 1) {
+          const at = remaining.indexOf(tokens[i].stem)
+          if (at >= 0) remaining.splice(at, 1)
+          else if (bridgeWord(tokens[i]) && i !== lo && i !== hi) bridges += 1
+          else ok = false
+        }
+        if (ok && remaining.length === 0 && bridges <= maxBridges) return { lo, hi }
+      }
+    }
+  }
+  return null
+}
+
+/** One strong token (ABAP, UI5, OData, HubSpot) is specific on its own; one plain word ("Risk") is not. */
+function strongToken(token: Token) {
+  return /^[A-Z0-9]{2,}$/.test(token.surface) || /\d/.test(token.surface) || /[a-z][A-Z]/.test(token.surface) || /[+#]/.test(token.key)
 }
 
 function coreTokens(skillTokens: Token[]) {
@@ -294,7 +374,10 @@ function coreTokens(skillTokens: Token[]) {
   while (start < words.length - 1 && VENDOR_PREFIXES.has(words[start].key)) start += 1
   const core = words.slice(start).filter((token) => !QUALIFIERS.has(token.key))
   const focused = core.filter((token) => !ACTIVITY_WORDS.has(token.key) && !OPTIONAL_MODIFIERS.has(token.key))
-  if (focused.some(distinctive)) return focused
+  // "Google Ads Management" → Google Ads, but "Risk Management" must not shrink to a bare "Risk".
+  if (focused.some(distinctive) && (focused.length >= 2 || focused.some(strongToken) || focused.length === core.length)) return focused
+  const withoutModifiers = core.filter((token) => !OPTIONAL_MODIFIERS.has(token.key))
+  if (withoutModifiers.some(distinctive)) return withoutModifiers
   return core.length > 0 ? core : words
 }
 
@@ -304,6 +387,12 @@ function sequenceAt(tokens: Token[], at: number, parts: { surface?: string; stem
     const token = tokens[at + offset]
     return part.surface ? token.surface === part.surface : token.stem === part.stem
   })
+}
+
+/** Tokens lo..hi form one uninterrupted phrase ("OO ABAP", not "OO, ABAP"). */
+function contiguous(index: ResumeIndex, lo: number, hi: number) {
+  for (let i = lo; i < hi; i += 1) if (!adjoining(index.text, index.tokens[i], index.tokens[i + 1])) return false
+  return true
 }
 
 /**
@@ -326,7 +415,7 @@ function initialismMatch(skill: string, index: ResumeIndex): SkillMatch | null {
       if (before.length + after.length === 0) continue
       const parts = [...before, { surface: initials }, ...after]
       for (let at = 0; at < tokens.length; at += 1) {
-        if (sequenceAt(tokens, at, parts)) {
+        if (sequenceAt(tokens, at, parts) && contiguous(index, at, at + parts.length - 1)) {
           const evidence = index.text.slice(tokens[at].start, tokens[at + parts.length - 1].end)
           return match(skill, 'equivalent', evidence, `“${evidence}” abbreviates ${skill}`)
         }
@@ -349,7 +438,11 @@ function initialismMatch(skill: string, index: ResumeIndex): SkillMatch | null {
       const run = tokens.slice(at, at + short.length)
       if (!run.every((token) => /^[A-Za-z]{2,}$/.test(token.surface))) continue
       if (initialsOf(run.map((token) => token.surface)) !== short) continue
-      if (sequenceAt(tokens, at - before.length, before) && sequenceAt(tokens, at + short.length, after)) {
+      if (
+        sequenceAt(tokens, at - before.length, before) &&
+        sequenceAt(tokens, at + short.length, after) &&
+        contiguous(index, at - before.length, at + short.length + after.length - 1)
+      ) {
         const first = tokens[at - before.length]
         const last = tokens[at + short.length + after.length - 1]
         const evidence = index.text.slice(first.start, last.end)
@@ -395,9 +488,15 @@ export function classifySkill(skill: string, index: ResumeIndex): SkillMatch {
   const label = skill.trim()
   if (!label) return match(skill, 'missing', null, 'Empty skill')
   const labelTokens = tokenize(label)
+  if (labelTokens.length === 1 && /^[a-z]{1,2}$/i.test(labelTokens[0].key)) {
+    // One- and two-letter skills (C, R, Go) collide with ordinary text: "R&D", "Go-to", "Grade C".
+    const hit = shortSkillMention(index, labelTokens[0])
+    if (hit) return match(skill, 'exact', hit.surface, 'Exact wording found')
+    return match(skill, 'missing', null, 'Not found on the resume')
+  }
   if (labelTokens.length === 1 && caseSensitiveSkill(labelTokens[0])) {
     const only = labelTokens[0]
-    const hit = index.tokens.find((token) => token.key === only.key && caseCompatible(only, token))
+    const hit = index.tokens.find((token) => token.key === only.key && caseCompatible(only, token) && namedInContext(index, token, false))
     if (hit && mentionsSkill(index.text, label)) return match(skill, 'exact', hit.surface, 'Exact wording found')
   } else if (mentionsSkill(index.text, label)) {
     return match(skill, 'exact', label, 'Exact wording found')
@@ -418,7 +517,7 @@ export function classifySkill(skill: string, index: ResumeIndex): SkillMatch {
   if (words.length === 0) return match(skill, 'missing', null, 'Not found on the resume')
 
   // Same words in another form: "Microservice" / "Microservices", "Node.js" / "NodeJS", "Data Modelling" / "Data Modeling".
-  const sameForm = findTogether(index.tokens, words, 0)
+  const sameForm = findTogether(index, words, 0)
   if (sameForm && sameForm.hi - sameForm.lo + 1 === words.length && (words.length >= 2 || distinctive(words[0]))) {
     const evidence = index.text.slice(index.tokens[sameForm.lo].start, index.tokens[sameForm.hi].end)
     return match(skill, 'equivalent', evidence, `“${evidence}” is the same term`)
@@ -428,7 +527,8 @@ export function classifySkill(skill: string, index: ResumeIndex): SkillMatch {
   const usable = core.some(distinctive)
   if (usable) {
     // Every core word present together: a variant or specialization ("ABAP Objects", "PL/SQL", "Spring Boot").
-    const together = findTogether(index.tokens, core, 2)
+    const stripped = core.length !== words.length
+    const together = findTogether(index, core, 2, stripped)
     if (together) {
       const evidence = evidencePhrase(index, together.lo, together.hi)
       return match(skill, 'equivalent', evidence, `“${evidence}” covers ${label}`)
@@ -436,7 +536,9 @@ export function classifySkill(skill: string, index: ResumeIndex): SkillMatch {
     // The leading core word (the platform or base skill) is present, but the specific part is not.
     const head = core.find(distinctive)
     if (core.length >= 2 && head) {
-      const hit = index.tokens.find((token) => token.stem === head.stem && caseCompatible(head, token))
+      const hit = index.tokens.find(
+        (token) => token.stem === head.stem && caseCompatible(head, token) && namedInContext(index, token, true) && namedOnItsOwn(index, token),
+      )
       if (hit) {
         const evidence = evidencePhrase(index, hit.index, hit.index)
         const lacking = core.slice(1).filter((token) => !index.tokens.some((item) => item.stem === token.stem)).map((token) => token.surface)
@@ -536,7 +638,15 @@ export function groundedEvidence(resumeText: string, evidence: string) {
   const quote = squash(evidence)
   if (quote.length < 2 || quote.length > 120) return false
   if (!tokenize(evidence).some((token) => token.key.length >= 2)) return false
-  return squash(resumeText).includes(quote)
+  const haystack = squash(resumeText)
+  // Whole words only: "Java" must not be grounded by the inside of "JavaScript".
+  for (let at = haystack.indexOf(quote); at !== -1; at = haystack.indexOf(quote, at + 1)) {
+    const before = haystack[at - 1] ?? ' '
+    const after = haystack[at + quote.length] ?? ' '
+    const edgeOk = (char: string, edge: string) => !/[a-z0-9]/.test(edge) || !/[a-z0-9]/.test(char)
+    if (edgeOk(before, quote[0]) && edgeOk(after, quote[quote.length - 1])) return true
+  }
+  return false
 }
 
 export function mergeSemanticVerdicts(rules: SkillMatch[], verdicts: SemanticSkillVerdict[], resumeText: string): SkillMatch[] {

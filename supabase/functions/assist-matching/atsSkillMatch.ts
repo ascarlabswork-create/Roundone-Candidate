@@ -61,6 +61,19 @@ function squash(value: string) {
   return value.toLowerCase().replace(/\s+/g, " ").trim()
 }
 
+/** Whole-word containment: "java" is not found inside "javascript". */
+function containsPhrase(haystack: string, quote: string) {
+  const word = /[a-z0-9]/
+  for (let at = haystack.indexOf(quote); at !== -1; at = haystack.indexOf(quote, at + 1)) {
+    const before = haystack[at - 1] ?? " "
+    const after = haystack[at + quote.length] ?? " "
+    const startOk = !word.test(quote[0]) || !word.test(before)
+    const endOk = !word.test(quote[quote.length - 1]) || !word.test(after)
+    if (startOk && endOk) return true
+  }
+  return false
+}
+
 /** Keep only verdicts for requested skills whose evidence really appears in the resume. */
 export function normalizeSkillVerdicts(raw: unknown, request: SkillMatchRequest): SkillVerdict[] {
   const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
@@ -77,7 +90,7 @@ export function normalizeSkillVerdicts(raw: unknown, request: SkillMatchRequest)
       entry.kind === "equivalent" || entry.kind === "related" || entry.kind === "not_skill" ? entry.kind : "missing"
     const evidence = clip(entry.evidence, 80)
     const needsEvidence = kind === "equivalent" || kind === "related"
-    if (needsEvidence && (evidence.length < 2 || !resume.includes(squash(evidence)))) continue
+    if (needsEvidence && (evidence.length < 2 || !containsPhrase(resume, squash(evidence)))) continue
     seen.add(skill)
     verdicts.push({ skill, kind, evidence: needsEvidence ? evidence : "", reason: clip(entry.reason, 140) })
   }

@@ -37,6 +37,21 @@ const verdicts = normalizeSkillVerdicts(
 expect(verdicts.length === 2, "Ungrounded and unrequested verdicts are dropped")
 expect(verdicts.some((item) => item.skill === "Business Intelligence Reporting" && item.kind === "equivalent"), "Grounded equivalent kept")
 expect(normalizeSkillVerdicts("garbage", request!).length === 0, "Malformed output yields nothing")
+const jsRequest = readSkillMatchRequest({
+  resume_text: "Frontend engineer. Built SPAs in JavaScript and TypeScript with React for four years.",
+  skills: [{ skill: "Java" }, { skill: "TypeScript Programming" }],
+})
+const jsVerdicts = normalizeSkillVerdicts(
+  {
+    verdicts: [
+      { skill: "Java", kind: "equivalent", evidence: "Java", reason: "Confused with JavaScript." },
+      { skill: "TypeScript Programming", kind: "equivalent", evidence: "TypeScript", reason: "Same language." },
+    ],
+  },
+  jsRequest!,
+)
+expect(!jsVerdicts.some((item) => item.skill === "Java"), "Evidence inside a longer word (Java in JavaScript) is rejected")
+expect(jsVerdicts.some((item) => item.skill === "TypeScript Programming"), "Whole-word evidence is kept")
 expect(/Tableau is not Power BI/.test(skillMatchSystemPrompt()), "Prompt guards against competing-tool false positives")
 
 console.log("atsSkillMatch checks passed")
