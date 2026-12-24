@@ -1,51 +1,90 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { FindNoResults } from '../components/matching/FindNoResults.tsx'
 import { SkillMatchCard, SkillMatchCardSkeleton } from '../components/interviewer/SkillMatchCard.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { EmptyState, ErrorState } from '../components/ui/primitives.tsx'
 import { useAsync } from '../lib/useAsync.ts'
 import { candidateDisplayTimezone } from '../lib/candidateTimezone.ts'
-import { enrichRecommendedBooking, recommendMatchedInterviewers, type RecommendedMatch } from '../matching/index.ts'
+import { recommendMatchedInterviewers } from '../matching/index.ts'
+import { alternativeDates } from '../matching/findAlternatives.ts'
+import {
+  loadFindAlternatives,
+  resolveFindResults,
+  type FindAlternatives,
+  type FindResults,
+} from '../matching/findAlternativesLive.ts'
+import { isCanonicalSkillDuplicate } from '../matching/skills.ts'
 import { useMatching } from '../state/matching.tsx'
 import { useSession } from '../state/session.tsx'
 
 export function MatchesPage() {
-  const { preferences } = useMatching()
+  const { preferences, setPreferences } = useMatching()
   const { account } = useSession()
   const [retryNonce, setRetryNonce] = useState(0)
-  const [matches, setMatches] = useState<RecommendedMatch[] | null>(null)
+  const [results, setResults] = useState<FindResults | null>(null)
+  const [alternatives, setAlternatives] = useState<FindAlternatives | 'loading' | null>(null)
   const displayTimezone = candidateDisplayTimezone(account?.profile.timezone)
   const ready = Boolean(preferences)
   const state = useAsync(
     () => (preferences ? recommendMatchedInterviewers(preferences, displayTimezone) : Promise.resolve([])),
     [JSON.stringify(preferences), displayTimezone, retryNonce],
   )
+  const searchedSkills = useMemo(
+    () => state.data?.[0]?.candidateSkills ?? preferences?.skills ?? [],
+    [state.data, preferences],
+  )
 
   useEffect(() => {
-    if (state.status === 'loading' && !state.data) {
-      setMatches(null)
+    if (state.status === 'loading') {
+      setResults(null)
+      setAlternatives(null)
       return
     }
-    if (state.status !== 'success') return
-
-    const skillMatches = state.data
-    if (!preferences || skillMatches.length === 0) {
-      setMatches(skillMatches)
-      return
-    }
+    if (state.status !== 'success' || !preferences) return
 
     // Wait for live slots — do not flash skill-only cards that cannot be booked.
-    setMatches(null)
+    setResults(null)
+    setAlternatives(null)
     let cancelled = false
-    void enrichRecommendedBooking(skillMatches, preferences, displayTimezone).then((next) => {
-      if (!cancelled) setMatches(next)
+    void resolveFindResults(state.data ?? [], preferences, displayTimezone).then((next) => {
+      if (cancelled) return
+      setResults(next)
+      if (next.outcome.kind === 'bookable') return
+      setAlternatives('loading')
+      void loadFindAlternatives({
+        selected: searchedSkills,
+        matched: state.data ?? [],
+        prefs: preferences,
+        displayTimezone,
+      }).then((found) => {
+        if (!cancelled) setAlternatives(found)
+      })
     })
     return () => {
       cancelled = true
     }
-  }, [state, preferences, displayTimezone])
+  }, [state, preferences, displayTimezone, searchedSkills])
 
-  const visible = matches
+  const dates = useMemo(
+    () => (results ? alternativeDates(results.checks, displayTimezone) : []),
+    [results, displayTimezone],
+  )
+
+  function updateSearch(patch: Partial<NonNullable<typeof preferences>>) {
+    if (!preferences) return
+    setPreferences({ ...preferences, ...patch })
+  }
+
+  function addSkill(skill: string) {
+    if (!preferences) return
+    const current = preferences.skills.length > 0 ? preferences.skills : searchedSkills
+    if (isCanonicalSkillDuplicate(current, skill)) return
+    updateSearch({ skills: [...current, skill] })
+  }
+
+  const bookable = results?.bookable ?? null
+  const uncheckedCount = results?.outcome.kind === 'bookable' ? results.outcome.uncheckedCount : 0
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-5 sm:px-6 sm:py-6">
@@ -76,40 +115,49 @@ export function MatchesPage() {
         </div>
       ) : null}
 
-      {ready && !visible && state.status !== 'error' ? (
+      {ready && !results && state.status !== 'error' ? (
         <div className="mt-4 space-y-3">
           <SkillMatchCardSkeleton />
           <SkillMatchCardSkeleton />
         </div>
       ) : null}
 
-      {ready && state.status === 'error' && !visible ? (
-        <div className="mt-5">
+      {ready && state.status === 'error' ? (
+        <div className="mt-5" data-outcome="search_error">
           <ErrorState
-            title="Couldn't load skill matches"
-            body={state.error || "Couldn't load skill matches. Please try again."}
+            title="Couldn't search interviewers"
+            body={`${state.error || 'The skill search failed.'} Your skills were not the problem — please try again.`}
             onRetry={() => setRetryNonce((value) => value + 1)}
           />
         </div>
       ) : null}
 
-      {ready && visible && visible.length === 0 ? (
-        <div className="mt-5">
-          <EmptyState
-            title="No bookable skill matches yet"
-            body="We couldn't find interviewers who share your skills and have open booking times right now."
-            action={
-              <Link to="/candidate/find">
-                <Button>Edit skills</Button>
-              </Link>
-            }
-          />
-        </div>
+      {ready && results && results.outcome.kind !== 'bookable' ? (
+        <FindNoResults
+          outcome={results.outcome}
+          skills={searchedSkills}
+          hasDateRange={Boolean(preferences?.preferredDate)}
+          dates={dates}
+          alternatives={alternatives}
+          onUseDate={(date) => updateSearch({ preferredDate: date, preferredDateEnd: date })}
+          onClearDates={() => updateSearch({ preferredDate: '', preferredDateEnd: '' })}
+          onAddSkill={addSkill}
+          onRetry={() => setRetryNonce((value) => value + 1)}
+        />
       ) : null}
 
-      {ready && visible && visible.length > 0 ? (
+      {ready && bookable && bookable.length > 0 ? (
         <div className="mt-4 space-y-3">
-          {visible.map(({ interviewer, match, booking }) => (
+          {uncheckedCount > 0 ? (
+            <p className="text-sm text-amber-800">
+              We couldn't load {uncheckedCount === 1 ? '1 calendar' : `${uncheckedCount} calendars`}, so there may be
+              more open interviewers.{' '}
+              <button type="button" className="font-medium underline" onClick={() => setRetryNonce((value) => value + 1)}>
+                Try again
+              </button>
+            </p>
+          ) : null}
+          {bookable.map(({ interviewer, match, booking }) => (
             <SkillMatchCard
               key={interviewer.id}
               interviewer={interviewer}

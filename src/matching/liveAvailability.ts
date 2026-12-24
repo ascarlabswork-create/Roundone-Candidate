@@ -3,6 +3,7 @@ import { getBookableSlots, getBookableWindow } from '../services/availability.ts
 import type { MatchingPreferences } from '../types.ts'
 import type { Interviewer } from '../types.ts'
 import { classifyBookingReadiness, type BookingReadiness } from './bookingReadiness.ts'
+import type { AvailabilityCheck } from './findAlternatives.ts'
 import { pickServiceForAvailability } from './liveAvailabilityPick.ts'
 
 const AVAILABILITY_CHECK_CONCURRENCY = 6
@@ -34,6 +35,45 @@ export async function describeBookingReadiness(
     console.error('matching availability check failed', person.id, error)
     return 'no_availability'
   }
+}
+
+/** Like describeBookingReadiness, but keeps the slots and reports calendar errors instead of hiding them. */
+export async function inspectBookingAvailability(
+  person: Interviewer,
+  prefs: MatchingPreferences,
+  displayTimezone?: string | null,
+): Promise<AvailabilityCheck> {
+  const first = getBookableWindow(0)
+  const second = getBookableWindow(1)
+  try {
+    const service = pickServiceForAvailability(person, prefs.interviewType)
+    const slots = await getBookableSlots({
+      interviewerProfileId: person.id,
+      serviceId: service?.id ?? null,
+      from: first.from,
+      to: second.to,
+      throwOnError: true,
+    })
+    const readiness = classifyBookingReadiness({
+      serviceCount: person.services.length,
+      slots,
+      timezone: candidateDisplayTimezone(displayTimezone),
+      preferredDate: prefs.preferredDate,
+      preferredDateEnd: prefs.preferredDateEnd,
+    })
+    return { interviewerId: person.id, readiness, slots, failed: false }
+  } catch (error) {
+    console.error('matching availability check failed', person.id, error)
+    return { interviewerId: person.id, readiness: 'no_availability', slots: [], failed: true }
+  }
+}
+
+export async function inspectAvailabilityFor(
+  people: Interviewer[],
+  prefs: MatchingPreferences,
+  displayTimezone?: string | null,
+): Promise<AvailabilityCheck[]> {
+  return mapPool(people, AVAILABILITY_CHECK_CONCURRENCY, (person) => inspectBookingAvailability(person, prefs, displayTimezone))
 }
 
 async function hasLiveBookableSlot(

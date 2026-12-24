@@ -8,7 +8,7 @@ import { NormalizationSuggestions } from '../components/matching/NormalizationSu
 import { Button } from '../components/ui/Button.tsx'
 import { SalaryRangePicker } from '../components/ui/SalaryRangePicker.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
-import { Chip, FieldLabel, PageHeader, SelectInput, TextInput } from '../components/ui/primitives.tsx'
+import { FieldLabel, PageHeader, SelectInput, TextInput } from '../components/ui/primitives.tsx'
 import { preferredDateRangeError } from '../lib/dates.ts'
 import { isCanonicalSkillDuplicate, uniqueCandidateSkillWording } from '../matching/skills.ts'
 import { toNormalizationInput, type NormalizationPatch } from '../matching/normalizeModel.ts'
@@ -66,12 +66,51 @@ export function FindPage() {
   const [optionalOpen, setOptionalOpen] = useState(() =>
     Boolean(initial.targetCompany || initial.naturalLanguageQuery?.trim()),
   )
+  const [profileSkills, setProfileSkills] = useState<'loading' | 'loaded' | 'prefilled' | 'failed'>(() =>
+    initial.skills.length > 0 ? 'loaded' : 'loading',
+  )
+  const skillsTouched = useRef(initial.skills.length > 0)
 
   function addSkills(values: string[]) {
     if (values.length === 0) return
-    setForm({ ...form, skills: mergeUniqueSkills(form.skills, values) })
+    skillsTouched.current = true
+    setForm((prev) => ({ ...prev, skills: mergeUniqueSkills(prev.skills, values) }))
     setSkillDraft('')
   }
+
+  function removeSkill(skill: string) {
+    skillsTouched.current = true
+    setForm((prev) => ({ ...prev, skills: prev.skills.filter((item) => item !== skill) }))
+  }
+
+  function editSkill(skill: string) {
+    removeSkill(skill)
+    setSkillDraft(skill)
+    window.requestAnimationFrame(() => document.getElementById('skills')?.focus())
+  }
+
+  // Start from the candidate's saved profile skills; a previous search in this session wins.
+  useEffect(() => {
+    if (skillsTouched.current) return
+    let cancelled = false
+    void getCandidateSkills()
+      .then((saved) => {
+        if (cancelled || skillsTouched.current) return
+        const skills = mergeUniqueSkills([], saved)
+        if (skills.length === 0) {
+          setProfileSkills('loaded')
+          return
+        }
+        setForm((prev) => (prev.skills.length > 0 ? prev : { ...prev, skills }))
+        setProfileSkills('prefilled')
+      })
+      .catch(() => {
+        if (!cancelled) setProfileSkills('failed')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   function normalizationInput(next: MatchingPreferences = form) {
     return toNormalizationInput({
@@ -90,6 +129,7 @@ export function FindPage() {
   }
 
   function applySuggestions(patch: NormalizationPatch) {
+    if (patch.skills) skillsTouched.current = true
     setForm((prev) => ({
       ...prev,
       targetCompany: patch.targetCompany ?? prev.targetCompany,
@@ -216,16 +256,52 @@ export function FindPage() {
             placeholder="Java, AWS, Microservices"
             hint=""
           />
-          <div className="mt-3 flex flex-wrap gap-2">
+          {profileSkills === 'loading' ? (
+            <p className="mt-2 text-xs text-slate-500">Loading skills from your profile…</p>
+          ) : profileSkills === 'prefilled' ? (
+            <p className="mt-2 text-xs text-slate-500" data-testid="find-skills-prefilled">
+              Prefilled from your profile. Click a skill to edit it, × to remove it, or add more before searching.
+            </p>
+          ) : profileSkills === 'failed' ? (
+            <p className="mt-2 text-xs text-amber-800">Couldn't load your saved skills — add the ones you want to practise.</p>
+          ) : null}
+          <div className="mt-3 flex flex-wrap gap-2" data-testid="find-selected-skills">
             {form.skills.map((skill) => (
-              <Chip
+              <span
                 key={skill}
-                active
-                onClick={() => setForm({ ...form, skills: form.skills.filter((item) => item !== skill) })}
+                className="inline-flex items-center overflow-hidden rounded-full border border-violet-600 bg-gradient-to-r from-coral-50 to-violet-100 text-sm text-violet-800"
               >
-                {skill} ×
-              </Chip>
+                <button
+                  type="button"
+                  className="py-1.5 pl-3 pr-1 hover:underline"
+                  title="Edit this skill"
+                  aria-label={`Edit ${skill}`}
+                  onClick={() => editSkill(skill)}
+                >
+                  {skill}
+                </button>
+                <button
+                  type="button"
+                  className="py-1.5 pl-1 pr-3 font-semibold hover:text-violet-950"
+                  aria-label={`Remove ${skill}`}
+                  onClick={() => removeSkill(skill)}
+                >
+                  ×
+                </button>
+              </span>
             ))}
+            {form.skills.length > 1 ? (
+              <button
+                type="button"
+                className="text-xs font-medium text-slate-500 underline hover:text-slate-700"
+                onClick={() => {
+                  skillsTouched.current = true
+                  setForm((prev) => ({ ...prev, skills: [] }))
+                }}
+              >
+                Clear all
+              </button>
+            ) : null}
           </div>
         </div>
 

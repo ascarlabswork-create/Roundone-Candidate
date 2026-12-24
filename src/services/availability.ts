@@ -20,6 +20,8 @@ export type GetBookableSlotsInput = {
   serviceId?: string | null
   from: Date
   to: Date
+  /** Throw on lookup failure instead of returning no slots, so callers can tell an error from an empty calendar. */
+  throwOnError?: boolean
 }
 
 function failAvailability(error: { message: string } | null): void {
@@ -50,7 +52,7 @@ export async function getBookableSlots(input: GetBookableSlotsInput): Promise<Ut
 
   if (error) {
     // Availability-only lookups (null service) must not break skill-match pages.
-    if (!serviceId) {
+    if (!serviceId && !input.throwOnError) {
       console.error('list_bookable_slots without service failed', error)
       return []
     }

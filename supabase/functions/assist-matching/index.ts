@@ -11,6 +11,7 @@ import {
   readDrillRequest,
 } from "./practiceDrill.ts";
 import { normalizeSkillVerdicts, readSkillMatchRequest, skillMatchSystemPrompt } from "./atsSkillMatch.ts";
+import { normalizeRelatedSkills, readRelatedSkillsRequest, relatedSkillsSystemPrompt } from "./relatedSkills.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -807,6 +808,23 @@ async function handleAtsSkillMatch(
     upgraded: verdicts.filter((item) => item.kind !== "missing").length,
   }));
   return json(200, { verdicts });
+}
+
+async function handleRelatedSkills(
+  body: Record<string, unknown>,
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+) {
+  const request = readRelatedSkillsRequest(body);
+  if (!request) return json(400, { error: "invalid_body" });
+
+  const completed = await completeJson(apiKey, model, baseUrl, relatedSkillsSystemPrompt(), request, 12000, 0.2);
+  if (completed instanceof Response) return completed;
+
+  const skills = normalizeRelatedSkills(completed, request);
+  console.log(JSON.stringify({ event: "related_skills_ok", asked: request.skills.length, returned: skills.length }));
+  return json(200, { skills });
 }
 
 async function handleRealtimeSession(
@@ -1632,6 +1650,9 @@ Deno.serve(async (req) => {
   }
   if (readString(body.mode, 32) === "ats_skill_match") {
     return await handleAtsSkillMatch(body, apiKey, model, baseUrl);
+  }
+  if (readString(body.mode, 32) === "related_skills") {
+    return await handleRelatedSkills(body, apiKey, model, baseUrl);
   }
 
   const prefsRow = asRecord(body.preferences) ?? {};
