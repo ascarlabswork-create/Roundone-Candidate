@@ -16,6 +16,8 @@ export type SkillMatch = {
   evidence: string | null
   reason: string
   source: 'rules' | 'ai'
+  /** Other JD wordings merged into this requirement. */
+  aliases?: string[]
 }
 
 export const SKILL_MATCH_CREDIT: Record<SkillMatchKind, number> = {
@@ -61,7 +63,14 @@ type Token = {
   /** Sits in a comma / bullet separated list, where lowercase tool names are normal. */
   listed: boolean
   index: number
+  start: number
+  end: number
 }
+
+/** Descriptive modifiers that do not change which skill is meant: "Object-Oriented ABAP" = "ABAP Objects". */
+const OPTIONAL_MODIFIERS = new Set([
+  'oriented', 'based', 'driven', 'centric', 'focused', 'enabled', 'powered', 'specific', 'related', 'level', 'style',
+])
 
 function tokenKey(surface: string) {
   const lower = surface.toLowerCase()
@@ -99,8 +108,12 @@ function tokenize(text: string): Token[] {
     return listed
   }
   for (const match of text.matchAll(TOKEN_PATTERN)) {
-    const listed = listLine(match.index ?? 0)
+    const offset = match.index ?? 0
+    const listed = listLine(offset)
+    let cursor = offset
     for (const part of match[0].split('-')) {
+      const start = cursor
+      cursor += part.length + 1
       const key = tokenKey(part)
       if (!key) continue
       tokens.push({
@@ -110,6 +123,8 @@ function tokenize(text: string): Token[] {
         capitalized: /^[A-Z0-9.]/.test(part) || /[A-Z]/.test(part.slice(1)),
         listed,
         index: tokens.length,
+        start,
+        end: start + part.length,
       })
     }
   }
@@ -188,13 +203,43 @@ export function buildResumeIndex(resumeText: string, resumeSkills: string[] = []
   }
 }
 
-/** Expand a window of tokens to the surrounding product-like phrase: "ABAP" → "ABAP Objects". */
-function evidencePhrase(tokens: Token[], start: number, end: number) {
+/** Only spaces or a hyphen between two tokens — commas, periods, bullets, and line breaks end a phrase. */
+function adjoining(text: string, left: Token, right: Token) {
+  return /^[ \t-]{1,2}$/.test(text.slice(left.end, right.start))
+}
+
+function nameLike(token: Token) {
+  return token.capitalized && !STOPWORDS.has(token.key) && !/^\d+$/.test(token.key) && !QUALIFIERS.has(token.key)
+}
+
+/**
+ * Expand a match to the product-like phrase around it, verbatim from the resume:
+ * "ABAP" → "ABAP Objects" / "ABAP on HANA", "Gateway" → "SAP Gateway". Never crosses punctuation,
+ * and never pulls in years, sentence-opening verbs, or section headings.
+ */
+function evidencePhrase(index: ResumeIndex, start: number, end: number) {
+  const { tokens, text } = index
   let left = start
   let right = end
-  while (left > 0 && start - left < 2 && tokens[left - 1].capitalized && !STOPWORDS.has(tokens[left - 1].key)) left -= 1
-  while (right < tokens.length - 1 && right - end < 2 && tokens[right + 1].capitalized && !STOPWORDS.has(tokens[right + 1].key)) right += 1
-  return tokens.slice(left, right + 1).map((token) => token.surface).join(' ')
+  if (left > 0 && adjoining(text, tokens[left - 1], tokens[left]) && /^[A-Z][A-Z0-9]{1,5}$/.test(tokens[left - 1].surface)) left -= 1
+  let added = 0
+  while (right < tokens.length - 1 && added < 2) {
+    const next = tokens[right + 1]
+    if (!adjoining(text, tokens[right], next)) break
+    if (nameLike(next)) {
+      right += 1
+      added += 1
+      continue
+    }
+    const after = tokens[right + 2]
+    if (STOPWORDS.has(next.key) && after && adjoining(text, next, after) && nameLike(after) && /^[A-Z]/.test(after.surface)) {
+      right += 2
+      added += 2
+      continue
+    }
+    break
+  }
+  return text.slice(tokens[left].start, tokens[right].end)
 }
 
 function caseCompatible(jobToken: Token, resumeToken: Token) {
@@ -248,9 +293,71 @@ function coreTokens(skillTokens: Token[]) {
   let start = 0
   while (start < words.length - 1 && VENDOR_PREFIXES.has(words[start].key)) start += 1
   const core = words.slice(start).filter((token) => !QUALIFIERS.has(token.key))
-  const focused = core.filter((token) => !ACTIVITY_WORDS.has(token.key))
+  const focused = core.filter((token) => !ACTIVITY_WORDS.has(token.key) && !OPTIONAL_MODIFIERS.has(token.key))
   if (focused.some(distinctive)) return focused
   return core.length > 0 ? core : words
+}
+
+function sequenceAt(tokens: Token[], at: number, parts: { surface?: string; stem?: string }[]) {
+  if (at < 0 || at + parts.length > tokens.length) return false
+  return parts.every((part, offset) => {
+    const token = tokens[at + offset]
+    return part.surface ? token.surface === part.surface : token.stem === part.stem
+  })
+}
+
+/**
+ * Initialisms of multi-word modifiers, in both directions:
+ * "Object-Oriented ABAP" ↔ "OO ABAP" / "OOABAP", "Test-Driven Development" ↔ "TDD".
+ * Always anchored on the rest of the skill name, so a bare "OO" or "TD" never matches on its own.
+ */
+function initialismMatch(skill: string, index: ResumeIndex): SkillMatch | null {
+  const words = significant(tokenize(skill))
+  if (words.length < 2) return null
+  const { tokens } = index
+  // JD spells it out, resume abbreviates.
+  for (let i = 0; i < words.length; i += 1) {
+    for (let j = i + 1; j < words.length; j += 1) {
+      const run = words.slice(i, j + 1)
+      if (run.some((token) => !/^[A-Za-z][a-z]+$/.test(token.surface))) continue
+      const initials = initialsOf(run.map((token) => token.surface))
+      const before = words.slice(0, i).map((token) => ({ stem: token.stem }))
+      const after = words.slice(j + 1).map((token) => ({ stem: token.stem }))
+      if (before.length + after.length === 0) continue
+      const parts = [...before, { surface: initials }, ...after]
+      for (let at = 0; at < tokens.length; at += 1) {
+        if (sequenceAt(tokens, at, parts)) {
+          const evidence = index.text.slice(tokens[at].start, tokens[at + parts.length - 1].end)
+          return match(skill, 'equivalent', evidence, `“${evidence}” abbreviates ${skill}`)
+        }
+      }
+      if (before.length === 0 && after.length === 1) {
+        const joined = `${initials}${words[j + 1].surface}`.toUpperCase()
+        const hit = tokens.find((token) => token.surface.toUpperCase() === joined && token.surface.startsWith(initials))
+        if (hit) return match(skill, 'equivalent', hit.surface, `“${hit.surface}” abbreviates ${skill}`)
+      }
+    }
+  }
+  // JD abbreviates ("OO ABAP"), resume spells it out ("Object-Oriented ABAP").
+  for (let i = 0; i < words.length; i += 1) {
+    const short = words[i].surface
+    if (!/^[A-Z]{2,4}$/.test(short)) continue
+    const before = words.slice(0, i).map((token) => ({ stem: token.stem }))
+    const after = words.slice(i + 1).map((token) => ({ stem: token.stem }))
+    if (before.length + after.length === 0) continue
+    for (let at = 0; at + short.length <= tokens.length; at += 1) {
+      const run = tokens.slice(at, at + short.length)
+      if (!run.every((token) => /^[A-Za-z]{2,}$/.test(token.surface))) continue
+      if (initialsOf(run.map((token) => token.surface)) !== short) continue
+      if (sequenceAt(tokens, at - before.length, before) && sequenceAt(tokens, at + short.length, after)) {
+        const first = tokens[at - before.length]
+        const last = tokens[at + short.length + after.length - 1]
+        const evidence = index.text.slice(first.start, last.end)
+        return match(skill, 'equivalent', evidence, `“${evidence}” is ${skill} spelled out`)
+      }
+    }
+  }
+  return null
 }
 
 function match(skill: string, kind: SkillMatchKind, evidence: string | null, reason: string): SkillMatch {
@@ -303,7 +410,7 @@ export function classifySkill(skill: string, index: ResumeIndex): SkillMatch {
   })
   if (aliasHit) return match(skill, 'equivalent', aliasHit, `“${aliasHit}” is the same skill`)
 
-  const abbreviation = abbreviationMatch(label, index)
+  const abbreviation = abbreviationMatch(label, index) ?? initialismMatch(label, index)
   if (abbreviation) return abbreviation
 
   const skillTokens = tokenize(label)
@@ -313,7 +420,7 @@ export function classifySkill(skill: string, index: ResumeIndex): SkillMatch {
   // Same words in another form: "Microservice" / "Microservices", "Node.js" / "NodeJS", "Data Modelling" / "Data Modeling".
   const sameForm = findTogether(index.tokens, words, 0)
   if (sameForm && sameForm.hi - sameForm.lo + 1 === words.length && (words.length >= 2 || distinctive(words[0]))) {
-    const evidence = index.tokens.slice(sameForm.lo, sameForm.hi + 1).map((token) => token.surface).join(' ')
+    const evidence = index.text.slice(index.tokens[sameForm.lo].start, index.tokens[sameForm.hi].end)
     return match(skill, 'equivalent', evidence, `“${evidence}” is the same term`)
   }
 
@@ -323,15 +430,15 @@ export function classifySkill(skill: string, index: ResumeIndex): SkillMatch {
     // Every core word present together: a variant or specialization ("ABAP Objects", "PL/SQL", "Spring Boot").
     const together = findTogether(index.tokens, core, 2)
     if (together) {
-      const evidence = evidencePhrase(index.tokens, together.lo, together.hi)
+      const evidence = evidencePhrase(index, together.lo, together.hi)
       return match(skill, 'equivalent', evidence, `“${evidence}” covers ${label}`)
     }
     // The leading core word (the platform or base skill) is present, but the specific part is not.
-    const head = core[0]
-    if (core.length >= 2 && distinctive(head)) {
+    const head = core.find(distinctive)
+    if (core.length >= 2 && head) {
       const hit = index.tokens.find((token) => token.stem === head.stem && caseCompatible(head, token))
       if (hit) {
-        const evidence = evidencePhrase(index.tokens, hit.index, hit.index)
+        const evidence = evidencePhrase(index, hit.index, hit.index)
         const lacking = core.slice(1).filter((token) => !index.tokens.some((item) => item.stem === token.stem)).map((token) => token.surface)
         return match(
           skill,
@@ -363,10 +470,58 @@ export function classifySkills(jobSkills: string[], index: ResumeIndex): SkillMa
   return jobSkills.map((skill) => classifySkill(skill, index))
 }
 
+export type SkillGroup = { primary: string; aliases: string[] }
+
+function proves(a: string, b: string) {
+  const verdict = classifySkill(a, buildResumeIndex(b)).kind
+  return verdict === 'exact' || verdict === 'equivalent'
+}
+
+/**
+ * One requirement per skill: JD wordings that prove each other ("SAP ABAP" / "ABAP",
+ * "ABAP Objects" / "Object-Oriented ABAP" / "OO ABAP") are merged. A more specific requirement
+ * ("ABAP on HANA") stays separate because "ABAP" does not prove it.
+ */
+export function groupEquivalentSkills(skills: string[]): SkillGroup[] {
+  const groups: string[][] = []
+  for (const skill of skills) {
+    const label = skill.trim()
+    if (!label) continue
+    const group = groups.find((members) => members.some((member) => proves(member, label) && proves(label, member)))
+    if (group) {
+      if (!group.some((member) => member.toLowerCase() === label.toLowerCase())) group.push(label)
+    } else {
+      groups.push([label])
+    }
+  }
+  return groups.map((members) => {
+    const size = (value: string) => significant(tokenize(value)).length
+    const primary = members.reduce((best, item) => (size(item) > size(best) ? item : best), members[0])
+    return { primary, aliases: members.filter((item) => item !== primary) }
+  })
+}
+
+/** Best verdict across a requirement's wordings, reported under the primary label. */
+export function classifySkillGroups(groups: SkillGroup[], index: ResumeIndex): SkillMatch[] {
+  return groups.map((group) => {
+    const verdicts = [group.primary, ...group.aliases].map((label) => classifySkill(label, index))
+    const best = verdicts.reduce((top, item) => (RANK[item.kind] > RANK[top.kind] ? item : top), verdicts[0])
+    const viaAlias = best.skill !== group.primary && best.kind === 'exact'
+    return {
+      ...best,
+      skill: group.primary,
+      kind: viaAlias ? 'equivalent' : best.kind,
+      reason: viaAlias ? `“${best.evidence ?? best.skill}” is the same skill as ${group.primary}` : best.reason,
+      aliases: group.aliases.length > 0 ? group.aliases : undefined,
+    }
+  })
+}
+
 /** Verdicts from the AI pass. They can only upgrade rule verdicts and must quote the resume. */
 export type SemanticSkillVerdict = {
   skill: string
-  kind: 'equivalent' | 'related' | 'missing'
+  /** not_skill: a heading, responsibility, or filler the extractor let through — dropped from scoring. */
+  kind: 'equivalent' | 'related' | 'missing' | 'not_skill'
   evidence: string
   reason: string
 }
@@ -387,19 +542,32 @@ export function groundedEvidence(resumeText: string, evidence: string) {
 export function mergeSemanticVerdicts(rules: SkillMatch[], verdicts: SemanticSkillVerdict[], resumeText: string): SkillMatch[] {
   if (verdicts.length === 0) return rules
   const byKey = new Map(verdicts.map((verdict) => [squash(verdict.skill), verdict]))
-  return rules.map((item) => {
+  const kept: SkillMatch[] = []
+  for (const item of rules) {
     const verdict = byKey.get(squash(item.skill))
-    if (!verdict || verdict.kind === 'missing') return item
-    if (RANK[verdict.kind] <= RANK[item.kind]) return item
-    if (!groundedEvidence(resumeText, verdict.evidence)) return item
-    return {
+    if (!verdict || verdict.kind === 'missing') {
+      kept.push(item)
+      continue
+    }
+    // Only unproven terms can be dismissed as non-skills; a matched term is never removed.
+    if (verdict.kind === 'not_skill') {
+      if (item.kind !== 'missing' && item.kind !== 'related') kept.push(item)
+      continue
+    }
+    if (RANK[verdict.kind] <= RANK[item.kind] || !groundedEvidence(resumeText, verdict.evidence)) {
+      kept.push(item)
+      continue
+    }
+    kept.push({
       skill: item.skill,
       kind: verdict.kind,
       evidence: verdict.evidence.trim(),
       reason: verdict.reason.trim() || `“${verdict.evidence.trim()}” ${verdict.kind === 'equivalent' ? 'covers' : 'relates to'} ${item.skill}`,
       source: 'ai',
-    }
-  })
+      aliases: item.aliases,
+    })
+  }
+  return kept
 }
 
 export function coverageScore(matches: SkillMatch[]) {

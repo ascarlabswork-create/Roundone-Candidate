@@ -1,5 +1,6 @@
 import { mentionsPhrase } from '../../supabase/functions/analyze-job/extract.ts'
 import { SKILL_PHRASES } from '../../supabase/functions/analyze-job/skillPhrases.ts'
+import { isNonSkillPhrase, responsibilityVerbs } from '../../supabase/functions/analyze-job/skillNoise.ts'
 import { skillDisplayName } from '../matching/skillCanonical.ts'
 import { looksLikeTechnicalFreeformSkill, RESUME_TECHNICAL_SKILL_PHRASES } from '../resume/technicalSkills.ts'
 
@@ -45,7 +46,7 @@ export function isJunkJobSkill(skill: string) {
   if (/\baccenture\b/i.test(value)) return true
   if (/\b(clients?|management|team)\b/i.test(value) && !KNOWN_JOB_SKILLS.has(key)) return true
   if (/\b(business process delivery|process delivery)\b/i.test(value)) return true
-  if (value.split(' ').length > 4) return true
+  if (value.split(' ').length > 5) return true
   if (/[?!]/.test(value)) return true
   return false
 }
@@ -56,21 +57,23 @@ export function isGroundedJobSkill(skill: string, jobText: string) {
   return mentionsPhrase(jobText, value) || mentionsPhrase(jobText, value.replace(/\s+/g, ''))
 }
 
-export function isInterviewJobSkill(skill: string, jobText: string) {
+export function isInterviewJobSkill(skill: string, jobText: string, verbs: Set<string> = responsibilityVerbs(jobText)) {
   const value = cleanedSkill(skill)
   if (!value || isJunkJobSkill(value)) return false
   if (!isGroundedJobSkill(value, jobText)) return false
   const key = value.toLowerCase()
   if (KNOWN_JOB_SKILLS.has(key) || KNOWN_JOB_SKILLS.has(skillDisplayName(value).toLowerCase())) return true
+  if (isNonSkillPhrase(value, verbs)) return false
   return looksLikeTechnicalFreeformSkill(value)
 }
 
 export function filterInterviewJobSkills(skills: readonly string[], jobText: string) {
   const seen = new Set<string>()
   const out: string[] = []
+  const verbs = responsibilityVerbs(jobText)
   for (const raw of skills) {
     const value = cleanedSkill(raw)
-    if (!isInterviewJobSkill(value, jobText)) continue
+    if (!isInterviewJobSkill(value, jobText, verbs)) continue
     const key = (skillDisplayName(value) || value).toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)

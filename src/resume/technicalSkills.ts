@@ -298,6 +298,9 @@ export function looksLikeTechnicalFreeformSkill(skill: string) {
   if (/^[A-Za-z][A-Za-z0-9+#.]{1,24}$/.test(cleaned)) return true
   if (/^[A-Z]{2,}(?:\s+[A-Za-z0-9+#./-]+){0,3}$/.test(cleaned)) return true
   if (/^[A-Za-z][A-Za-z0-9+#./-]*(?:\s+[A-Za-z][A-Za-z0-9+#./-]*){1,3}$/.test(cleaned)) return true
+  // Five-word product names ("SAP ABAP Development for HANA") — mostly capitalized, unlike sentence fragments.
+  const parts = cleaned.split(' ')
+  if (parts.length === 5 && /^[A-Z]/.test(cleaned) && parts.filter((part) => /^[A-Z0-9]/.test(part)).length >= 4) return true
   return false
 }
 

@@ -29,9 +29,10 @@ export function readSemanticVerdicts(data: unknown, resumeText: string): Semanti
   for (const item of list) {
     const entry = item && typeof item === 'object' ? (item as Record<string, unknown>) : {}
     const skill = typeof entry.skill === 'string' ? entry.skill.trim() : ''
-    const kind = entry.kind === 'equivalent' || entry.kind === 'related' ? entry.kind : null
+    const kind = entry.kind === 'equivalent' || entry.kind === 'related' || entry.kind === 'not_skill' ? entry.kind : null
     const evidence = typeof entry.evidence === 'string' ? entry.evidence.trim() : ''
-    if (!skill || !kind || !groundedEvidence(resumeText, evidence)) continue
+    if (!skill || !kind) continue
+    if (kind !== 'not_skill' && !groundedEvidence(resumeText, evidence)) continue
     verdicts.push({ skill, kind, evidence, reason: typeof entry.reason === 'string' ? entry.reason.trim().slice(0, 140) : '' })
   }
   return verdicts

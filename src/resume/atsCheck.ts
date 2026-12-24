@@ -3,8 +3,9 @@ import { dedupeSkills } from '../matching/skills.ts'
 import { extractTechnicalSkillsFromText } from './technicalSkills.ts'
 import {
   buildResumeIndex,
-  classifySkills,
+  classifySkillGroups,
   coverageScore,
+  groupEquivalentSkills,
   mergeSemanticVerdicts,
   type SemanticSkillVerdict,
   type SkillMatch,
@@ -275,14 +276,15 @@ export function evaluateJdMatch(
   semantic: SemanticSkillVerdict[] = [],
 ): JdMatchResult {
   const text = normalizeResumeText(resumeText)
-  const jobSkills = collapseRelatedSkills(skillsFromJobDescription(jobDescription, jobTitle, seedSkills))
+  const groups = groupEquivalentSkills(collapseRelatedSkills(skillsFromJobDescription(jobDescription, jobTitle, seedSkills)))
   const resumeSkills = collapseRelatedSkills([
     ...extractTechnicalSkillsFromText(text, 40),
     ...skillsFromJobDescription(text, '', []),
   ])
   const index = buildResumeIndex(text, resumeSkills, jobDescription)
   // AI evidence is quoted from the raw resume; normalization rewrites things like " at " and bullets.
-  const matches = mergeSemanticVerdicts(classifySkills(jobSkills, index), semantic, `${resumeText}\n${text}`)
+  const matches = mergeSemanticVerdicts(classifySkillGroups(groups, index), semantic, `${resumeText}\n${text}`)
+  const jobSkills = matches.map((item) => item.skill)
   const of = (kind: SkillMatch['kind']) => matches.filter((item) => item.kind === kind)
   const exactSkills = of('exact').map((item) => item.skill)
   const equivalent = of('equivalent')
@@ -298,11 +300,6 @@ export function evaluateJdMatch(
   for (const item of related.slice(0, 3)) {
     improvements.push(
       `“${item.skill}” is only partly covered${item.evidence ? ` (your resume shows “${item.evidence}”)` : ''}. If you have hands-on ${item.skill} work, add a bullet that proves it.`,
-    )
-  }
-  for (const item of equivalent.slice(0, 3)) {
-    improvements.push(
-      `Your resume shows “${item.evidence ?? item.skill}” — also write “${item.skill}” word-for-word; some ATS filters only match the exact JD term.`,
     )
   }
   if (jobSkills.length === 0) {

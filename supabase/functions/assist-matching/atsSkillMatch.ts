@@ -6,7 +6,7 @@ export type SkillMatchRequest = {
 
 export type SkillVerdict = {
   skill: string
-  kind: "equivalent" | "related" | "missing"
+  kind: "equivalent" | "related" | "missing" | "not_skill"
   evidence: string
   reason: string
 }
@@ -44,13 +44,16 @@ export function skillMatchSystemPrompt() {
     "  a synonym, abbreviation or expansion, a renamed or newer version of the same product, or the same discipline in domain terms.",
     '- "related": adjacent experience in the same ecosystem that does not prove the skill itself (ABAP for ABAP RAP, AWS EC2 for AWS Lambda).',
     '- "missing": nothing on the resume supports it.',
+    '- "not_skill": the requested term is not a skill at all — a section heading ("Key Responsibilities"), a task or generic action verb',
+    '  ("Develop", "Troubleshoot issues"), a degree, years of experience, or vague filler. Use it only when clearly not a skill.',
     "Rules:",
+    "- Same skill, different naming is equivalent: OOABAP / Object-Oriented ABAP / ABAP Objects; K8s / Kubernetes; GA4 / Google Analytics 4.",
     "- Competing tools are never equivalent: Tableau is not Power BI, Java is not JavaScript, PyTorch is not Python, Deep Learning is not Machine Learning. At most related.",
     "- Do not infer a skill from a job title, company, or seniority alone.",
-    "- evidence MUST be copied verbatim from resume_text (2-80 characters), the shortest phrase that supports the verdict. Use an empty string for missing.",
+    "- evidence MUST be copied verbatim from resume_text (2-80 characters), the shortest phrase that supports the verdict. Use an empty string for missing and not_skill.",
     "- reason: one short sentence (max 120 characters) a candidate can understand.",
     "- When unsure, choose the lower verdict.",
-    'Return JSON only: {"verdicts":[{"skill":"...","kind":"equivalent|related|missing","evidence":"...","reason":"..."}]}',
+    'Return JSON only: {"verdicts":[{"skill":"...","kind":"equivalent|related|missing|not_skill","evidence":"...","reason":"..."}]}',
   ].join("\n")
 }
 
@@ -70,11 +73,13 @@ export function normalizeSkillVerdicts(raw: unknown, request: SkillMatchRequest)
     const entry = item && typeof item === "object" ? (item as Record<string, unknown>) : {}
     const skill = requested.get(clip(entry.skill, 60).toLowerCase())
     if (!skill || seen.has(skill)) continue
-    const kind = entry.kind === "equivalent" || entry.kind === "related" ? entry.kind : "missing"
+    const kind =
+      entry.kind === "equivalent" || entry.kind === "related" || entry.kind === "not_skill" ? entry.kind : "missing"
     const evidence = clip(entry.evidence, 80)
-    if (kind !== "missing" && (evidence.length < 2 || !resume.includes(squash(evidence)))) continue
+    const needsEvidence = kind === "equivalent" || kind === "related"
+    if (needsEvidence && (evidence.length < 2 || !resume.includes(squash(evidence)))) continue
     seen.add(skill)
-    verdicts.push({ skill, kind, evidence: kind === "missing" ? "" : evidence, reason: clip(entry.reason, 140) })
+    verdicts.push({ skill, kind, evidence: needsEvidence ? evidence : "", reason: clip(entry.reason, 140) })
   }
   return verdicts
 }

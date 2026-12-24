@@ -183,8 +183,8 @@ export function AtsCheckPage() {
     setSemanticStatus('idle')
     if (verdicts.length === 0) return
     const refined = buildAtsFullReport(text, jd, '', verdicts)
-    const changed = refined.jdMatch?.matches.some((item, index) => item.kind !== base.jdMatch?.matches[index]?.kind)
-    if (!changed) return
+    const signature = (value: AtsFullReport) => (value.jdMatch?.matches ?? []).map((item) => `${item.skill}:${item.kind}`).join('|')
+    if (signature(refined) === signature(base)) return
     setReport(refined)
     void persistResumeToDb({
       sourceText: text,

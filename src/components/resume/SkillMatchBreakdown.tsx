@@ -33,7 +33,8 @@ const GROUPS: { kind: SkillMatchKind; label: string; empty: string; chip: string
 ]
 
 function chipTitle(item: SkillMatch) {
-  return item.source === 'ai' ? `${item.reason} (AI-verified)` : item.reason
+  const aliases = item.aliases?.length ? ` · JD also says: ${item.aliases.join(', ')}` : ''
+  return `${item.reason}${item.source === 'ai' ? ' (AI-verified)' : ''}${aliases}`
 }
 
 /** Exact / equivalent / related / missing JD skills, with the resume wording behind each verdict. */

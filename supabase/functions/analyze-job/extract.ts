@@ -1,4 +1,5 @@
 import { SKILL_PHRASES } from './skillPhrases.ts'
+import { isNonSkillPhrase, isSectionHeading, responsibilityVerbs, stripSkillQualifiers } from './skillNoise.ts'
 
 export type ExtractedJob = {
   company_name: string | null
@@ -377,19 +378,26 @@ function headingSkills(text: string) {
       if (inline.trim()) found.push(...splitSkillList(inline))
       continue
     }
-    if (capture && /^(about|responsibilities|benefits|company|description)\b/i.test(trimmed) && trimmed.length < 40) {
-      capture = false
+    if (capture && trimmed.length < 60) {
+      const bare = trimmed.replace(/^[-*•]\s*/, '').replace(/[:：]\s*$/, '')
+      // Any other heading ("Key Responsibilities", "Good to Have Skills", "Qualifications") ends this list.
+      if (/^(about|responsibilities|benefits|company|description)\b/i.test(trimmed) || isSectionHeading(bare)) {
+        capture = /skills?$/i.test(bare) && !/responsibilit/i.test(bare)
+        continue
+      }
     }
     if (capture) found.push(...splitSkillList(trimmed.replace(/^[-*•]\s*/, '')))
   }
-  return found
+  const verbs = responsibilityVerbs(text)
+  return found.filter((item) => !isNonSkillPhrase(item, verbs))
 }
 
 function splitSkillList(value: string) {
   return value
-    .split(/,|\/|\band\b|•|;|\|/i)
-    .map((item) => item.replace(/^[-*]\s*/, '').trim())
-    .filter((item) => item.length >= 2 && item.length <= 40 && item.split(/\s+/).length <= 4)
+    // Unspaced slashes are part of a name (A/B Testing, CI/CD, PL/SQL); spaced ones separate skills.
+    .split(/,|\s\/\s|\band\b|•|;|\|/i)
+    .map((item) => stripSkillQualifiers(item.replace(/^[-*]\s*/, '').trim()))
+    .filter((item) => item.length >= 2 && item.length <= 40 && item.split(/\s+/).length <= 5)
 }
 
 export function extractExplicitSkills(text: string, phrases: string[] = SKILL_PHRASES) {

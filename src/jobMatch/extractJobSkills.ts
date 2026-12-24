@@ -1,4 +1,5 @@
 import { extractExplicitSkills } from '../../supabase/functions/analyze-job/extract.ts'
+import { isNonSkillPhrase, responsibilityVerbs, stripSkillQualifiers } from '../../supabase/functions/analyze-job/skillNoise.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { extractTechnicalSkillsFromText } from '../resume/technicalSkills.ts'
 import { filterInterviewJobSkills } from './jobSkillFilter.ts'
@@ -41,13 +42,13 @@ function skillsFromJobPhrases(text: string) {
 const EMPTY_SKILL_VALUE = /^(?:na|n\/a|none|nil|not applicable|-)$/i
 
 const SKILL_HEADING =
-  /\b((?:must[- ]have|required|good[- ]to[- ]have|nice[- ]to[- ]have|preferred)\s+skills?)\s*:?\s*/gi
+  /\b((?:must[- ](?:to[- ])?have|required|mandatory|good[- ]to[- ]have|nice[- ]to[- ]have|preferred|primary|secondary|key|core|technical|professional\s*(?:&|and)\s*technical)\s+skills?)\s*:?\s*/gi
 
 const SKILL_SECTION_STOP =
-  /\b(?:must[- ]have\s+skills?|required\s+skills?|good[- ]to[- ]have\s+skills?|nice[- ]to[- ]have\s+skills?|preferred\s+skills?|minimum\b|educational qualifications?|summary\s*:|roles?\s*(?:&|and)\s*responsibilities|responsibilities\s*:|qualifications?\s*:)/i
+  /\b(?:must[- ](?:to[- ])?have\s+skills?|required\s+skills?|mandatory\s+skills?|good[- ]to[- ]have\s+skills?|nice[- ]to[- ]have\s+skills?|preferred\s+skills?|minimum\b|educational qualifications?|summary\s*:|roles?\s*(?:&|and)\s*responsibilities|(?:key\s+|job\s+)?responsibilities\b|duties\b|what\s+you(?:'|’)?ll\s+do|qualifications?\s*:|project\s+role\b)/i
 
 function listedSkillName(value: string) {
-  const cleaned = value.replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().replace(/[.:]+$/g, '')
+  const cleaned = stripSkillQualifiers(value.replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().replace(/[.:]+$/g, ''))
   const parenthetical = cleaned.match(/^(.*?)\s*\(([^)]+)\)\s*$/)
   if (!parenthetical) return cleaned
   const inner = parenthetical[2].trim()
@@ -57,10 +58,26 @@ function listedSkillName(value: string) {
 
 function splitLabeledSkillList(value: string) {
   return value
-    .split(/\n|,|;|\||•/)
+    .split(/\n|,|;|\||•|\s\/\s|\s-\s|\.\s+/)
     .map((item) => listedSkillName(item))
     .filter((item) => item.length >= 2 && item.length <= 48 && item.split(/\s+/).length <= 6)
     .filter((item) => !EMPTY_SKILL_VALUE.test(item))
+}
+
+/** "SAP Gateway / OData" names two skills; "A/B Testing", "CI/CD", "PL/SQL" name one. */
+function splitCompositeSkills(skills: string[]) {
+  return skills.flatMap((skill) => (/\s\/\s/.test(skill) ? skill.split(/\s\/\s/).map((part) => part.trim()) : [skill]))
+}
+
+/** Drop pieces of a larger extracted name: "B Testing" from "A/B Testing", "Objects" from "ABAP Objects". */
+function dropFragments(skills: string[]) {
+  return skills.filter((skill) => {
+    const key = skill.toLowerCase()
+    return !skills.some((other) => {
+      const big = other.toLowerCase()
+      return big !== key && (big.endsWith(`/${key}`) || big.startsWith(`${key}/`))
+    })
+  })
 }
 
 /** Read Must have / Required / Good to have skill lists, including single-paragraph JDs. */
@@ -101,8 +118,10 @@ export function skillsFromJobDescription(description: string, jobTitle = '', see
   const catalog = extractTechnicalSkillsFromText(text, MAX_JOB_SKILLS)
   const phrases = skillsFromJobPhrases(text)
   const labeled = extractLabeledSkillSections(description)
+  const verbs = responsibilityVerbs(text)
+  const candidates = dropFragments(splitCompositeSkills(dedupeSkills([...seed, ...explicit, ...catalog, ...phrases, ...labeled])))
   const merged = filterInterviewJobSkills(
-    dedupeSkills([...seed, ...explicit, ...catalog, ...phrases, ...labeled]),
+    candidates.filter((skill) => !isNonSkillPhrase(skill, verbs)),
     text,
   ).slice(0, MAX_JOB_SKILLS)
   return pruneGenericRoleSkills(merged, jobTitle)
