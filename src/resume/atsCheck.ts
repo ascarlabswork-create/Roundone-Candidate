@@ -1,6 +1,14 @@
 import { skillsFromJobDescription } from '../jobMatch/extractJobSkills.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { extractTechnicalSkillsFromText } from './technicalSkills.ts'
+import {
+  buildResumeIndex,
+  classifySkills,
+  coverageScore,
+  mergeSemanticVerdicts,
+  type SemanticSkillVerdict,
+  type SkillMatch,
+} from './skillEquivalence.ts'
 
 export type AtsCheckItem = {
   id: string
@@ -21,8 +29,15 @@ export type AtsReadinessResult = {
 export type JdMatchResult = {
   score: number
   grade: 'strong' | 'fair' | 'needs_work'
+  /** Exact + equivalent — the JD skills the resume proves. */
   matchedSkills: string[]
+  /** Genuinely missing only; partially related skills are listed separately. */
   missingSkills: string[]
+  exactSkills: string[]
+  equivalentSkills: string[]
+  relatedSkills: string[]
+  /** One verdict per JD skill, with the resume wording that supports it. */
+  matches: SkillMatch[]
   resumeSkills: string[]
   jobSkills: string[]
   improvements: string[]
@@ -252,23 +267,43 @@ export function evaluateAtsReadiness(resumeText: string): AtsReadinessResult {
 }
 
 /** Keyword coverage of job skills inside resume text — suggestions only. */
-export function evaluateJdMatch(resumeText: string, jobDescription: string, jobTitle = '', seedSkills: string[] = []): JdMatchResult {
+export function evaluateJdMatch(
+  resumeText: string,
+  jobDescription: string,
+  jobTitle = '',
+  seedSkills: string[] = [],
+  semantic: SemanticSkillVerdict[] = [],
+): JdMatchResult {
   const text = normalizeResumeText(resumeText)
   const jobSkills = collapseRelatedSkills(skillsFromJobDescription(jobDescription, jobTitle, seedSkills))
   const resumeSkills = collapseRelatedSkills([
     ...extractTechnicalSkillsFromText(text, 40),
     ...skillsFromJobDescription(text, '', []),
   ])
-  const matchedSkills = jobSkills.filter((skill) => mentionsSkill(text, skill) || resumeSkills.some((item) => skillsOverlap(item, skill)))
-  const missingSkills = jobSkills.filter((skill) => !matchedSkills.some((item) => skillsOverlap(item, skill)))
-  const score = jobSkills.length === 0 ? 0 : Math.round((matchedSkills.length / jobSkills.length) * 100)
+  const index = buildResumeIndex(text, resumeSkills, jobDescription)
+  // AI evidence is quoted from the raw resume; normalization rewrites things like " at " and bullets.
+  const matches = mergeSemanticVerdicts(classifySkills(jobSkills, index), semantic, `${resumeText}\n${text}`)
+  const of = (kind: SkillMatch['kind']) => matches.filter((item) => item.kind === kind)
+  const exactSkills = of('exact').map((item) => item.skill)
+  const equivalent = of('equivalent')
+  const related = of('related')
+  const missingSkills = of('missing').map((item) => item.skill)
+  const matchedSkills = [...exactSkills, ...equivalent.map((item) => item.skill)]
+  const score = coverageScore(matches)
 
   const improvements: string[] = []
-  for (const skill of missingSkills.slice(0, 6)) {
+  for (const skill of missingSkills.slice(0, 5)) {
     improvements.push(`Add evidence for “${skill}” (skills list + one project/role bullet).`)
   }
-  if (matchedSkills.length > 0 && missingSkills.length > 0) {
-    improvements.push('Mirror exact JD wording for tools you already know — parsers prefer literal matches.')
+  for (const item of related.slice(0, 3)) {
+    improvements.push(
+      `“${item.skill}” is only partly covered${item.evidence ? ` (your resume shows “${item.evidence}”)` : ''}. If you have hands-on ${item.skill} work, add a bullet that proves it.`,
+    )
+  }
+  for (const item of equivalent.slice(0, 3)) {
+    improvements.push(
+      `Your resume shows “${item.evidence ?? item.skill}” — also write “${item.skill}” word-for-word; some ATS filters only match the exact JD term.`,
+    )
   }
   if (jobSkills.length === 0) {
     improvements.push('Add required skills on the job review first, then re-check your resume.')
@@ -282,21 +317,14 @@ export function evaluateJdMatch(resumeText: string, jobDescription: string, jobT
     grade: gradeFor(score),
     matchedSkills,
     missingSkills,
+    exactSkills,
+    equivalentSkills: equivalent.map((item) => item.skill),
+    relatedSkills: related.map((item) => item.skill),
+    matches,
     resumeSkills,
     jobSkills,
     improvements: improvements.slice(0, 8),
   }
-}
-
-function skillsOverlap(a: string, b: string) {
-  const left = a.toLowerCase()
-  const right = b.toLowerCase()
-  return left === right || left.includes(right) || right.includes(left)
-}
-
-function mentionsSkill(text: string, skill: string) {
-  const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
-  return new RegExp(`(^|[^a-z0-9+#./])${escaped}([^a-z0-9+#./]|$)`, 'i').test(text)
 }
 
 export function atsGradeLabel(grade: AtsReadinessResult['grade']) {

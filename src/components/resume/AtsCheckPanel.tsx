@@ -5,6 +5,7 @@ import {
   type AtsReadinessResult,
   type JdMatchResult,
 } from '../../resume/atsCheck.ts'
+import { SkillMatchBreakdown } from './SkillMatchBreakdown.tsx'
 
 function scoreTone(score: number) {
   if (score >= 75) return 'text-emerald-800 bg-emerald-50 border-emerald-200'
@@ -127,13 +128,16 @@ export function JdMatchPanel({
           <Target className="h-4 w-4" aria-hidden />
           Resume ↔ job match
         </p>
-        <p className="mt-1 text-sm text-slate-600">How many required job skills appear in your resume text.</p>
+        <p className="mt-1 text-sm text-slate-600">
+          How many required job skills your resume covers — word-for-word, or through equivalent skills and abbreviations.
+        </p>
       </div>
       <div className="space-y-5 p-5 sm:p-6">
         <ScoreRing score={result.score} label="JD match coverage" animateKey={`${result.score}-${result.matchedSkills.length}`} />
         <p className="text-sm text-slate-600">
-          Matched <span className="font-semibold text-navy-950">{result.matchedSkills.length}</span> of{' '}
+          Covered <span className="font-semibold text-navy-950">{result.matchedSkills.length}</span> of{' '}
           <span className="font-semibold text-navy-950">{result.jobSkills.length}</span> required job skills
+          {result.relatedSkills.length > 0 ? <> (+{result.relatedSkills.length} partially)</> : null}
           {result.resumeSkills.length > 0 ? (
             <>
               {' '}
@@ -142,42 +146,7 @@ export function JdMatchPanel({
           ) : null}
           .
         </p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Matched</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {result.matchedSkills.length === 0 ? (
-                <p className="text-sm text-slate-500">None of the job skills appear in this resume yet.</p>
-              ) : (
-                result.matchedSkills.map((skill) => (
-                  <span
-                    key={skill}
-                    className="ats-chip-pop rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-900 ring-1 ring-emerald-100"
-                  >
-                    {skill}
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-rose-800">Missing from resume</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {result.missingSkills.length === 0 ? (
-                <p className="text-sm text-slate-500">No gaps detected</p>
-              ) : (
-                result.missingSkills.map((skill) => (
-                  <span
-                    key={skill}
-                    className="ats-chip-pop rounded-full bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-900 ring-1 ring-rose-100"
-                  >
-                    {skill}
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        <SkillMatchBreakdown result={result} />
         {result.resumeSkills.length > 0 ? (
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Detected in your resume</p>

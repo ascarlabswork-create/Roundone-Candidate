@@ -12,6 +12,7 @@ import { suggestSkillsFromJobLines } from '../jobMatch/suggestJobSkills.ts'
 import { SAVED_JOB_FIND_PARAM, shouldAutoFindSavedJobInterviewers } from '../jobMatch/savedJobFind.ts'
 import { dedupeSkills } from '../matching/skills.ts'
 import { evaluateAtsReadiness, evaluateJdMatch, type AtsReadinessResult, type JdMatchResult } from '../resume/atsCheck.ts'
+import { requestSemanticVerdicts } from '../resume/atsSemanticMatch.ts'
 import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
 import {
   analyzeJobText,
@@ -99,6 +100,7 @@ export function JobMatchPage() {
   const [atsResult, setAtsResult] = useState<AtsReadinessResult | null>(null)
   const [jdMatch, setJdMatch] = useState<JdMatchResult | null>(null)
   const [resumeCheckKey, setResumeCheckKey] = useState(0)
+  const semanticRun = useRef(0)
   const resumeInputRef = useRef<HTMLInputElement | null>(null)
   const resumeResultsRef = useRef<HTMLDivElement | null>(null)
   const jdSkillSuggestions = review ? suggestSkillsFromJobLines(review.description, review.jobTitle) : []
@@ -119,7 +121,13 @@ export function JobMatchPage() {
       ? draft.skills
       : skillsFromJobDescription(draft.description, draft.jobTitle, draft.skills)
     setAtsResult(evaluateAtsReadiness(clipped))
-    setJdMatch(evaluateJdMatch(clipped, draft.description, draft.jobTitle, jobSkills))
+    const base = evaluateJdMatch(clipped, draft.description, draft.jobTitle, jobSkills)
+    setJdMatch(base)
+    const run = ++semanticRun.current
+    void requestSemanticVerdicts({ resumeText: clipped, jobDescription: draft.description, jdMatch: base }).then((verdicts) => {
+      if (run !== semanticRun.current || verdicts.length === 0) return
+      setJdMatch(evaluateJdMatch(clipped, draft.description, draft.jobTitle, jobSkills, verdicts))
+    })
     setResumeCheckKey((value) => value + 1)
     setResumeError('')
     window.requestAnimationFrame(() => {

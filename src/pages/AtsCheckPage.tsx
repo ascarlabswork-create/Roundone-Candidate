@@ -20,6 +20,8 @@ import { ATS_AI_IMPROVE_COST, canSpendAiCredits, getAiCredits, refundAiCredits, 
 import { requestAtsAiImprove } from '../resume/atsAiImprove.ts'
 import { atsGradeLabel } from '../resume/atsCheck.ts'
 import { buildAtsFullReport, type AtsFullReport, type AtsIssue } from '../resume/atsReport.ts'
+import { requestSemanticVerdicts, unresolvedSkills } from '../resume/atsSemanticMatch.ts'
+import { SkillMatchBreakdown } from '../components/resume/SkillMatchBreakdown.tsx'
 import type { AtsTemplateId } from '../resume/atsTemplates.ts'
 import { isEncodedResumeDoc } from '../resume/resumeDoc.ts'
 import { extractResumeText, RESUME_ACCEPT } from '../resume/resumeText.ts'
@@ -61,6 +63,7 @@ export function AtsCheckPage() {
   const [fileName, setFileName] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
+  const [semanticStatus, setSemanticStatus] = useState<'idle' | 'checking'>('idle')
   const [improving, setImproving] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
@@ -171,6 +174,27 @@ export function AtsCheckPage() {
     }
   }
 
+  /** Second pass: AI checks the JD skills the rules could not prove, quoting the resume as evidence. */
+  async function refineWithAi(token: number, text: string, jd: string, base: AtsFullReport) {
+    if (unresolvedSkills(base.jdMatch).length === 0) return
+    setSemanticStatus('checking')
+    const verdicts = await requestSemanticVerdicts({ resumeText: text, jobDescription: jd, jdMatch: base.jdMatch })
+    if (token !== analysisToken.current) return
+    setSemanticStatus('idle')
+    if (verdicts.length === 0) return
+    const refined = buildAtsFullReport(text, jd, '', verdicts)
+    const changed = refined.jdMatch?.matches.some((item, index) => item.kind !== base.jdMatch?.matches[index]?.kind)
+    if (!changed) return
+    setReport(refined)
+    void persistResumeToDb({
+      sourceText: text,
+      jobText: jd,
+      matchedSkills: refined.jdMatch?.matchedSkills ?? [],
+      missingSkills: refined.jdMatch?.missingSkills ?? [],
+      suggestions: refined.suggestions ?? [],
+    })
+  }
+
   function runAnalysis(text: string, jd: string) {
     if (jd.trim().length < 40) {
       setError('Paste a job description to tailor your resume.')
@@ -179,6 +203,7 @@ export function AtsCheckPage() {
 
     const token = ++analysisToken.current
     clearProgressTimer()
+    setSemanticStatus('idle')
     setAnalyzing(true)
     setProgress(8)
     setError('')
@@ -206,6 +231,7 @@ export function AtsCheckPage() {
           missingSkills: next.jdMatch?.missingSkills ?? [],
           suggestions: next.suggestions ?? [],
         })
+        void refineWithAi(token, text, jd, next)
         window.setTimeout(() => {
           resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }, 80)
@@ -516,16 +542,13 @@ export function AtsCheckPage() {
                       JD coverage detail
                     </p>
                     <p className="mt-1 text-xs text-slate-600">
-                      {report.jdMatch.matchedSkills.length}/{report.jdMatch.jobSkills.length} required skills found
+                      {report.jdMatch.matchedSkills.length}/{report.jdMatch.jobSkills.length} required skills covered
+                      {report.jdMatch.relatedSkills.length > 0 ? ` · ${report.jdMatch.relatedSkills.length} partially` : ''}
+                      {semanticStatus === 'checking' ? ' · checking equivalents with AI…' : ''}
                     </p>
-                    {report.jdMatch.missingSkills.length > 0 ? (
-                      <p className="mt-2 text-xs leading-5 text-indigo-950">
-                        Missing: {report.jdMatch.missingSkills.slice(0, 6).join(', ')}
-                        {report.jdMatch.missingSkills.length > 6 ? '…' : ''}
-                      </p>
-                    ) : (
-                      <p className="mt-2 text-xs text-emerald-800">All extracted JD skills appear in the resume.</p>
-                    )}
+                    <div className="mt-3">
+                      <SkillMatchBreakdown result={report.jdMatch} compact />
+                    </div>
                   </div>
                 ) : null}
               </aside>

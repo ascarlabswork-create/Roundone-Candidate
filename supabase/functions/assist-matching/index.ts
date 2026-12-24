@@ -10,6 +10,7 @@ import {
   readCodeReviewRequest,
   readDrillRequest,
 } from "./practiceDrill.ts";
+import { normalizeSkillVerdicts, readSkillMatchRequest, skillMatchSystemPrompt } from "./atsSkillMatch.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -777,6 +778,35 @@ async function handlePracticeCodeReview(
   }
   console.log(JSON.stringify({ event: "practice_code_review_ok", verdict: review.verdict }));
   return json(200, { review });
+}
+
+async function handleAtsSkillMatch(
+  body: Record<string, unknown>,
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+) {
+  const request = readSkillMatchRequest(body);
+  if (!request) return json(400, { error: "invalid_body" });
+
+  const completed = await completeJson(
+    apiKey,
+    model,
+    baseUrl,
+    skillMatchSystemPrompt(),
+    request,
+    14000,
+    0,
+  );
+  if (completed instanceof Response) return completed;
+
+  const verdicts = normalizeSkillVerdicts(completed, request);
+  console.log(JSON.stringify({
+    event: "ats_skill_match_ok",
+    asked: request.skills.length,
+    upgraded: verdicts.filter((item) => item.kind !== "missing").length,
+  }));
+  return json(200, { verdicts });
 }
 
 async function handleRealtimeSession(
@@ -1599,6 +1629,9 @@ Deno.serve(async (req) => {
   }
   if (readString(body.mode, 32) === "ats_resume_doc") {
     return await handleAtsResumeDoc(body, apiKey, model, baseUrl);
+  }
+  if (readString(body.mode, 32) === "ats_skill_match") {
+    return await handleAtsSkillMatch(body, apiKey, model, baseUrl);
   }
 
   const prefsRow = asRecord(body.preferences) ?? {};

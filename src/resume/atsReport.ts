@@ -8,6 +8,7 @@ import {
   type JdMatchResult,
 } from './atsCheck.ts'
 import { extractTechnicalSkillsFromText } from './technicalSkills.ts'
+import type { SemanticSkillVerdict } from './skillEquivalence.ts'
 
 export type AtsIssue = {
   id: string
@@ -45,7 +46,12 @@ function scoreFromFlags(flags: boolean[]) {
 }
 
 /** Richer candidate-facing report — readiness alone, or job-fit when a JD is supplied. */
-export function buildAtsFullReport(resumeText: string, jobDescription = '', jobTitle = ''): AtsFullReport {
+export function buildAtsFullReport(
+  resumeText: string,
+  jobDescription = '',
+  jobTitle = '',
+  semantic: SemanticSkillVerdict[] = [],
+): AtsFullReport {
   const text = normalizeResumeText(resumeText)
   const readiness = evaluateAtsReadiness(text)
   const words = readiness.wordCount
@@ -118,7 +124,7 @@ export function buildAtsFullReport(resumeText: string, jobDescription = '', jobT
   }
 
   const jdMatch =
-    jobDescription.trim().length >= 40 ? evaluateJdMatch(resumeText, jobDescription, jobTitle, []) : null
+    jobDescription.trim().length >= 40 ? evaluateJdMatch(resumeText, jobDescription, jobTitle, [], semantic) : null
 
   if (jdMatch && jdMatch.jobSkills.length > 0) {
     if (jdMatch.score < 50) {
@@ -129,7 +135,7 @@ export function buildAtsFullReport(resumeText: string, jobDescription = '', jobT
         detail:
           jdMatch.score === 0
             ? `None of the JD’s required skills appear on this resume (${jdMatch.missingSkills.slice(0, 4).join(', ') || 'required tools'}). Formatting can look strong while job fit is still weak — add real evidence for those skills before applying.`
-            : `Only ${jdMatch.matchedSkills.length}/${jdMatch.jobSkills.length} JD skills appear on the resume. Prioritize evidence for: ${jdMatch.missingSkills.slice(0, 5).join(', ')}.`,
+            : `Only ${jdMatch.matchedSkills.length}/${jdMatch.jobSkills.length} JD skills are covered by the resume. Prioritize evidence for: ${[...jdMatch.missingSkills, ...jdMatch.relatedSkills].slice(0, 5).join(', ')}.`,
         severity: 'high',
       })
     }
@@ -140,6 +146,15 @@ export function buildAtsFullReport(resumeText: string, jobDescription = '', jobT
         title: `Missing for this JD: ${skill}`,
         detail: `Add “${skill}” to Skills and one concrete project/role bullet that proves you used it (do not invent experience).`,
         severity: jdMatch.score < 35 ? 'high' : 'medium',
+      })
+    }
+    for (const item of jdMatch.matches.filter((match) => match.kind === 'related').slice(0, 3)) {
+      issues.push({
+        id: `jd-related-${item.skill.toLowerCase().replace(/\s+/g, '-')}`,
+        category: 'content',
+        title: `Partly covered: ${item.skill}`,
+        detail: `${item.reason}. Add a bullet that shows ${item.skill} itself if you have used it.`,
+        severity: 'low',
       })
     }
   }
