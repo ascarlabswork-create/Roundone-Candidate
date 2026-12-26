@@ -43,6 +43,16 @@ export function FindPage() {
   const intentTimer = useRef<number>(0)
   const autoSuggested = useRef(false)
 
+  const urlSkills = useMemo(
+    () =>
+      (params.get('skills') ?? '')
+        .split(',')
+        .map((skill) => skill.trim())
+        .filter((skill) => skill.length >= 2)
+        .slice(0, 12),
+    [params],
+  )
+
   const initial = useMemo<MatchingPreferences>(
     () => ({
       ...emptyPreferences,
@@ -54,8 +64,9 @@ export function FindPage() {
       budget: 0,
       language: '',
       naturalLanguageQuery: params.get('q') || preferences?.naturalLanguageQuery || '',
+      skills: urlSkills.length > 0 ? mergeUniqueSkills([], urlSkills) : (preferences?.skills ?? []),
     }),
-    [params, preferences],
+    [params, preferences, urlSkills],
   )
 
   const [form, setForm] = useState<MatchingPreferences>(initial)

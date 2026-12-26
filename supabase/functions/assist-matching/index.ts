@@ -13,6 +13,17 @@ import {
 import { normalizeSkillVerdicts, readSkillMatchRequest, skillMatchSystemPrompt } from "./atsSkillMatch.ts";
 import { normalizeRelatedSkills, readRelatedSkillsRequest, relatedSkillsSystemPrompt } from "./relatedSkills.ts";
 import { prepareConsentError, readPrepareConsent } from "./prepareConsent.ts";
+import {
+  hasPerformance,
+  normalizePreparePlan,
+  normalizePrepareTopicDetail,
+  preparePlanSystemPrompt,
+  prepareTopicSystemPrompt,
+  readPreparePerformance,
+  readPrepareTopicRequest,
+  resourceCandidates,
+  verifyResources,
+} from "./preparePlan.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -1234,63 +1245,6 @@ async function handleResumeSkillPlan(
   });
 }
 
-const PREPARE_PRIORITIES = ["high", "medium", "low"];
-const PREPARE_BANNED =
-  /\b(guaranteed|job-ready|hiring probability|employability|will get (you )?hired|definitely be asked|resume is ready|recruiter score)\b/i;
-
-function groundPrepareTopic(value: string, skills: string[], interviewType: string, role: string) {
-  const trimmed = value.trim().slice(0, 60);
-  const lowered = trimmed.toLowerCase();
-  if (!lowered) return "";
-  const canonical = matchVocab(trimmed, skills);
-  if (canonical) return canonical;
-  if (lowered === interviewType.trim().toLowerCase()) return interviewType;
-  if (lowered === role.trim().toLowerCase()) return role;
-  // Keep phrases that clearly reference supplied skills/role/type. Never remap to an unrelated skill.
-  const pool = [...skills, interviewType, role].filter(Boolean);
-  const hit = pool.find((item) => lowered.includes(item.toLowerCase()) || item.toLowerCase().includes(lowered));
-  return hit ? trimmed : "";
-}
-
-function prepareReasonForTopic(
-  reason: string,
-  topic: string,
-  interviewType: string,
-  role: string,
-) {
-  const cleaned = reason.trim().slice(0, 180);
-  const lowered = cleaned.toLowerCase();
-  const topicTokens = topic
-    .toLowerCase()
-    .split(/[^a-z0-9+#.]+/)
-    .filter((token) => token.length > 2);
-  const mentionsTopic = topicTokens.some((token) => lowered.includes(token));
-  if (cleaned.length >= 8 && mentionsTopic && !PREPARE_BANNED.test(cleaned)) return cleaned;
-  const context = interviewType || role || "interview";
-  return `Practice ${topic} with clear examples tied to your ${context} goals.`.slice(0, 180);
-}
-
-function seedPrepareTopics(skills: string[], interviewType: string, role: string) {
-  const seeded = [];
-  for (const skill of skills.slice(0, 4)) {
-    seeded.push({
-      topic: skill,
-      reason: prepareReasonForTopic("", skill, interviewType, role),
-      priority: seeded.length === 0 ? "high" : "medium",
-    });
-    if (seeded.length >= 4) break;
-  }
-  if (seeded.length === 0 && (interviewType || role)) {
-    const topic = interviewType || role;
-    seeded.push({
-      topic,
-      reason: prepareReasonForTopic("", topic, interviewType, role),
-      priority: "high",
-    });
-  }
-  return seeded;
-}
-
 async function handlePrepare(
   body: Record<string, unknown>,
   apiKey: string,
@@ -1312,103 +1266,57 @@ async function handlePrepare(
     return json(400, { error: "invalid_body" });
   }
 
-  const system = [
-    "You create jobround.ai AI interview preparation suggestions for a candidate.",
-    "This is preparation guidance only, not a hiring decision, resume score, or official interviewer feedback.",
-    "Use only the supplied target role, experience level, skills, interview type, and optional resume/background text.",
-    "Do not invent employers, projects, degrees, or technologies that are not supported by the input.",
-    "Do not claim guaranteed interview questions, job readiness, employability, or hiring probability.",
-    "Return JSON only: { profile_summary, priority_topics: [{ topic, reason, priority }], interview_focus_areas: string[], practice_recommendations: [{ topic, question_count, difficulty }] }.",
-    "priority must be high, medium, or low. difficulty must be beginner, intermediate, or advanced.",
-    "question_count must be 3, 5, or 8. Keep arrays short (at most 6 items). Topics should be practiceable.",
-    "Each priority topic must come from the supplied skills when possible, or a short phrase that clearly includes a supplied skill, role, or interview type.",
-    "Each reason must name that same topic and explain why it matters for this candidate's role or interview type. Never use a generic backend or frontend boilerplate that does not fit the topic.",
-  ].join(" ");
-
-  const completed = await completeJson(apiKey, model, baseUrl, system, { input }, 12000, 0.2);
+  const performance = readPreparePerformance(body.performance ?? inputRow.performance);
+  const completed = await completeJson(
+    apiKey,
+    model,
+    baseUrl,
+    preparePlanSystemPrompt(),
+    { input, practice_performance: hasPerformance(performance) ? performance : null },
+    45000,
+    0.3,
+  );
   if (completed instanceof Response) return completed;
 
-  const profileSummary = readString(completed.profile_summary ?? completed.profileSummary, 320);
-  if (profileSummary.length < 20 || PREPARE_BANNED.test(profileSummary)) {
-    console.log(JSON.stringify({ event: "prepare_invalid_summary" }));
-    return json(502, { error: "malformed_json" });
-  }
-
-  const priorityTopics = [];
-  const rawTopics = Array.isArray(completed.priority_topics)
-    ? completed.priority_topics
-    : Array.isArray(completed.priorityTopics)
-    ? completed.priorityTopics
-    : [];
-  for (const item of rawTopics) {
-    const row = asRecord(item);
-    if (!row) continue;
-    const topicRaw = readString(row.topic, 60);
-    const reasonRaw = readString(row.reason, 180);
-    const priority = readString(row.priority, 16).toLowerCase();
-    if (topicRaw.length < 2 || !PREPARE_PRIORITIES.includes(priority)) continue;
-    const topic = groundPrepareTopic(topicRaw, input.skills, input.interviewType, input.targetRole);
-    if (!topic) continue;
-    const reason = prepareReasonForTopic(reasonRaw, topic, input.interviewType, input.targetRole);
-    if (reason.length < 8 || PREPARE_BANNED.test(reason)) continue;
-    if (priorityTopics.some((existing) => existing.topic.toLowerCase() === topic.toLowerCase())) continue;
-    priorityTopics.push({ topic, reason, priority });
-    if (priorityTopics.length >= 6) break;
-  }
-
-  if (priorityTopics.length === 0) {
-    priorityTopics.push(...seedPrepareTopics(input.skills, input.interviewType, input.targetRole));
-  }
-
-  const focusAreas = readStringList(
-    completed.interview_focus_areas ?? completed.interviewFocusAreas,
-    6,
-    60,
-  )
-    .map((item) => groundPrepareTopic(item, input.skills, input.interviewType, input.targetRole))
-    .filter((item, index, arr) => item && arr.findIndex((x) => x.toLowerCase() === item.toLowerCase()) === index)
-    .slice(0, 6);
-
-  const practiceRecommendations = [];
-  const rawPractice = Array.isArray(completed.practice_recommendations)
-    ? completed.practice_recommendations
-    : Array.isArray(completed.practiceRecommendations)
-    ? completed.practiceRecommendations
-    : [];
-  for (const item of rawPractice) {
-    const row = asRecord(item);
-    if (!row) continue;
-    const topic = groundPrepareTopic(
-      readString(row.topic, 60),
-      input.skills,
-      input.interviewType,
-      input.targetRole,
-    );
-    const difficulty = readString(row.difficulty, 20).toLowerCase();
-    const questionCount = clampInt(row.question_count ?? row.questionCount, 3, 8, 5);
-    if (!topic || !PRACTICE_DIFFICULTIES.includes(difficulty)) continue;
-    if (![3, 5, 8].includes(questionCount)) continue;
-    if (practiceRecommendations.some((existing) => existing.topic.toLowerCase() === topic.toLowerCase())) continue;
-    practiceRecommendations.push({
-      topic,
-      question_count: questionCount,
-      difficulty,
-    });
-    if (practiceRecommendations.length >= 6) break;
-  }
-
-  if (priorityTopics.length === 0 && focusAreas.length === 0 && practiceRecommendations.length === 0) {
+  const plan = normalizePreparePlan(completed, input, performance);
+  if (!plan) {
     console.log(JSON.stringify({ event: "prepare_empty" }));
     return json(502, { error: "malformed_json" });
   }
+  console.log(JSON.stringify({
+    event: "prepare_ok",
+    topics: plan.topics.length,
+    alignment: plan.alignment.status,
+    uncovered: plan.uncovered_skills.length,
+    performance: hasPerformance(performance),
+  }));
+  return json(200, plan);
+}
 
-  console.log(JSON.stringify({ event: "prepare_ok" }));
-  return json(200, {
-    profile_summary: profileSummary,
-    priority_topics: priorityTopics,
-    interview_focus_areas: focusAreas,
-    practice_recommendations: practiceRecommendations,
-  });
+async function handlePrepareTopic(
+  body: Record<string, unknown>,
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+) {
+  const request = readPrepareTopicRequest(body);
+  if (!request) return json(400, { error: "invalid_body" });
+  const completed = await completeJson(apiKey, model, baseUrl, prepareTopicSystemPrompt(), request, 40000, 0.2);
+  if (completed instanceof Response) return completed;
+  const detail = normalizePrepareTopicDetail(completed, request);
+  if (!detail) {
+    console.log(JSON.stringify({ event: "prepare_topic_empty" }));
+    return json(502, { error: "malformed_json" });
+  }
+  const candidates = resourceCandidates(completed.resources);
+  const resources = await verifyResources(candidates);
+  console.log(JSON.stringify({
+    event: "prepare_topic_ok",
+    subtopics: detail.subtopics.length,
+    resources_suggested: candidates.length,
+    resources_verified: resources.length,
+  }));
+  return json(200, { ...detail, resources });
 }
 
 const ATS_IMPROVE_BANNED =
@@ -1642,6 +1550,9 @@ Deno.serve(async (req) => {
   }
   if (readString(body.mode, 32) === "prepare") {
     return await handlePrepare(body, apiKey, model, baseUrl);
+  }
+  if (readString(body.mode, 32) === "prepare_topic") {
+    return await handlePrepareTopic(body, apiKey, model, baseUrl);
   }
   if (readString(body.mode, 32) === "resume_skill_plan") {
     return await handleResumeSkillPlan(body, apiKey, model, baseUrl);

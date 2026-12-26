@@ -653,7 +653,7 @@ function PracticeHub() {
             </span>
             <div>
               <p className="text-sm font-medium text-navy-950">Not sure what to study?</p>
-              <p className="text-sm text-slate-600">AI Prep builds a 3-day plan and checklist from your profile.</p>
+              <p className="text-sm text-slate-600">AI Prep builds a study roadmap from your role, skills and practice scores.</p>
             </div>
           </div>
           <Button variant="outline" onClick={() => navigate('/candidate/preparation')}>

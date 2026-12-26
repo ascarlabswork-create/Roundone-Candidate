@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowRight, ChevronDown, Clock3, Search } from 'lucide-react'
 import { Button } from '../components/ui/Button.tsx'
 import { Card, TextInput } from '../components/ui/primitives.tsx'
@@ -147,12 +147,14 @@ function ResourceCard({
 
 export function ResourcesPage() {
   const { account } = useSession()
+  const [params] = useSearchParams()
+  const initialQuery = (params.get('q') ?? '').trim().slice(0, 80)
   const [skills, setSkills] = useState<string[]>([])
   const [interviewType, setInterviewType] = useState('')
   const [kind, setKind] = useState<ResourceKind | 'All'>('All')
-  const [draft, setDraft] = useState('')
-  const [query, setQuery] = useState('')
-  const [showAll, setShowAll] = useState(false)
+  const [draft, setDraft] = useState(initialQuery)
+  const [query, setQuery] = useState(initialQuery)
+  const [showAll, setShowAll] = useState(Boolean(initialQuery))
   const [openId, setOpenId] = useState<string | null>(null)
 
   useEffect(() => {

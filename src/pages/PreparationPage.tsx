@@ -1,210 +1,123 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { BookMarked, BookOpen, CalendarDays, Compass, Library, Sparkles, Target } from 'lucide-react'
+import {
+  AlertTriangle,
+  BookOpen,
+  CalendarDays,
+  CheckCircle2,
+  Circle,
+  Compass,
+  ExternalLink,
+  Library,
+  MessageSquare,
+  RefreshCw,
+  Sparkles,
+  Target,
+  Users,
+} from 'lucide-react'
 import { DataUseConsent } from '../components/legal/DataUseConsent.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { SkillMultiInput } from '../components/ui/SkillMultiInput.tsx'
-import {
-  Badge,
-  Card,
-  Chip,
-  EmptyState,
-  FieldLabel,
-  SelectInput,
-  TextArea,
-  TextInput,
-} from '../components/ui/primitives.tsx'
+import { Badge, Card, Chip, EmptyState, FieldLabel, SelectInput, TextArea, TextInput } from '../components/ui/primitives.tsx'
 import { CANDIDATE_LEVELS, INTERVIEW_TYPES, TARGET_ROLES } from '../data/catalogs.ts'
 import { uniqueCandidateSkillWording } from '../matching/skills.ts'
-import { requestPreparationAssist } from '../preparation/aiAssist.ts'
+import { resolveMatchingCandidateSkills } from '../matching/candidateSkills.ts'
+import { requestPreparationAssist, requestPreparationTopic } from '../preparation/aiAssist.ts'
 import {
   backgroundConsentRequired,
   preparationBlocker,
-  preparationInputHash,
-  practiceHrefFromPreparation,
+  topicKey,
+  topicsRelate,
   type PreparationInput,
-  type PreparationPriorityTopic,
   type PreparationResult,
+  type PreparationTopic,
+  type PreparationTopicDetail,
 } from '../preparation/aiModel.ts'
+import { drillHref, findInterviewersHref, mockInterviewHref, resourcesHref } from '../preparation/links.ts'
+import { buildPracticePerformance, hasPracticePerformance, weakAreasForPlan, type PracticePerformance } from '../preparation/performance.ts'
+import { deletePlan, listPlans, newPlanId, openPlan, readActivePlan, savePlan, type SavedPlan } from '../preparation/planStore.ts'
 import {
-  clearSavedPreparation,
-  readSavedPreparation,
-  writeSavedPreparation,
-} from '../preparation/session.ts'
-import { resolveMatchingCandidateSkills } from '../matching/candidateSkills.ts'
+  DEFAULT_STUDY_SETTINGS,
+  STUDY_MINUTES_OPTIONS,
+  buildSchedule,
+  formatMinutes,
+  planTasks,
+  taskId,
+  toYmd,
+  type ScheduleTask,
+  type StudySettings,
+} from '../preparation/schedule.ts'
+import { difficultyFromCandidateLevel } from '../practice/aiModel.ts'
+import { createDrillSessionStore } from '../practice/drillSessions.ts'
 import { getCandidatePreferencesIfPresent } from '../services/candidateProfile.ts'
+import { getPracticeProgress, listPracticeSessions } from '../services/practiceProgress.ts'
 import { useSession } from '../state/session.tsx'
+import { cn } from '../lib/cn.ts'
 
-const UNAVAILABLE = 'Preparation suggestions are temporarily unavailable.'
+const UNAVAILABLE = 'Preparation suggestions are temporarily unavailable. Please try again.'
 const CONSENT_NEEDED = 'Tick the box to share your background with AI, or clear the background to generate from your role and skills only.'
 const INPUT_NEEDED = 'Add a target role or at least one skill to generate a study plan.'
-const PREP_CHECKLIST_KEY = 'roundone.prepChecklist'
 
-const DEFAULT_CHECKLIST = [
-  'Skim your profile summary once before practicing',
-  'Turn the top priority topic into a 2-minute spoken pitch',
-  'Note one gap to address in AI Practice today',
-] as const
+const SOURCE_LABEL = { skill: 'Your skill', role: 'Role essential', round: 'This round' } as const
 
-type StudyDay = { label: string; focus: string; topics: string[] }
-
-function priorityTone(priority: string): 'blue' | 'violet' | 'slate' {
+function priorityTone(priority: string): 'violet' | 'blue' | 'slate' {
   if (priority === 'high') return 'violet'
   if (priority === 'medium') return 'blue'
   return 'slate'
 }
 
-function prepReadinessPercent(input: PreparationInput) {
-  let score = 0
-  if (input.targetRole.trim()) score += 25
-  if (input.skills.length >= 2) score += 25
-  else if (input.skills.length === 1) score += 12
-  if (input.resumeText.trim().length >= 120) score += 30
-  else if (input.resumeText.trim().length >= 40) score += 18
-  if (input.interviewType.trim()) score += 10
-  if (input.experienceLevel.trim()) score += 10
-  return Math.min(100, score)
+function dayLabel(date: string, index: number) {
+  const parsed = new Date(`${date}T00:00:00`)
+  const weekday = parsed.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+  return `Day ${index + 1} · ${weekday}`
 }
 
-function uniqueTopics(values: string[]) {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const value of values) {
-    const key = value.trim().toLowerCase()
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    result.push(value.trim())
-  }
-  return result
+function topicTaskIds(topic: PreparationTopic) {
+  return topic.subtopics.map((sub) => taskId(topic.topic, sub.name))
 }
 
-function alignPriorityReason(topic: string, reason: string, interviewType: string, role: string) {
-  const lowered = reason.toLowerCase()
-  const tokens = topic
-    .toLowerCase()
-    .split(/[^a-z0-9+#.]+/)
-    .filter((token) => token.length > 2)
-  if (tokens.some((token) => lowered.includes(token))) return reason
-  const context = interviewType.trim() || role.trim() || 'interview'
-  return `Practice ${topic} with clear examples tied to your ${context} goals.`
-}
-
-function withAlignedPriorityReasons(result: PreparationResult, prepInput: PreparationInput): PreparationResult {
-  return {
-    ...result,
-    priorityTopics: result.priorityTopics.map((item) => ({
-      ...item,
-      reason: alignPriorityReason(item.topic, item.reason, prepInput.interviewType, prepInput.targetRole),
-    })),
-  }
-}
-
-function buildStudyPlan(topics: PreparationPriorityTopic[]): StudyDay[] {
-  const names = uniqueTopics(topics.map((item) => item.topic))
-  const high = uniqueTopics(topics.filter((item) => item.priority === 'high').map((item) => item.topic))
-  const rest = uniqueTopics(topics.filter((item) => item.priority !== 'high').map((item) => item.topic))
-
-  let day1: string[]
-  let day2: string[]
-  let day3: string[]
-
-  if (names.length === 0) {
-    day1 = ['Core role fundamentals']
-    day2 = ['Storytelling with trade-offs']
-    day3 = ['Timed AI Practice on your top topic']
-  } else if (names.length === 1) {
-    day1 = [names[0]]
-    day2 = [names[0]]
-    day3 = [names[0]]
-  } else if (names.length === 2) {
-    day1 = [names[0]]
-    day2 = [names[1]]
-    day3 = names
-  } else {
-    day1 = (high.length > 0 ? high : names).slice(0, 3)
-    day2 = (rest.length > 0 ? rest : names.filter((item) => !day1.includes(item))).slice(0, 3)
-    if (day2.length === 0) day2 = day1.slice(0, 2)
-    day3 = names.filter((item) => !day1.includes(item) && !day2.includes(item)).slice(0, 3)
-    if (day3.length === 0) day3 = uniqueTopics([...day1.slice(0, 1), ...day2.slice(0, 1)])
-  }
-
-  return [
-    {
-      label: 'Day 1: Anchor',
-      focus: 'Highest-impact topics and crisp narratives',
-      topics: day1,
-    },
-    {
-      label: 'Day 2: Depth',
-      focus: 'Trade-offs, examples, and follow-up angles',
-      topics: day2,
-    },
-    {
-      label: 'Day 3: Pressure test',
-      focus: 'Mixed recall and one timed AI Practice block',
-      topics: day3,
-    },
-  ]
-}
-
-function readChecklist(): string[] {
-  try {
-    const raw = sessionStorage.getItem(PREP_CHECKLIST_KEY)
-    if (!raw) return [...DEFAULT_CHECKLIST]
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return [...DEFAULT_CHECKLIST]
-    return parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, 16)
-  } catch {
-    return [...DEFAULT_CHECKLIST]
-  }
-}
-
-function writeChecklist(items: string[]) {
-  try {
-    sessionStorage.setItem(PREP_CHECKLIST_KEY, JSON.stringify(items))
-  } catch {
-    /* ignore */
-  }
-}
-
-function checklistFromResult(result: PreparationResult | null) {
-  if (!result) return [...DEFAULT_CHECKLIST]
-  const high = result.priorityTopics.filter((item) => item.priority === 'high').slice(0, 3).map((item) => `Study: ${item.topic}`)
-  return [...DEFAULT_CHECKLIST, ...high].slice(0, 12)
+function difficultyFor(result: PreparationResult | null, topic: string, level: string) {
+  const rec = result?.practiceRecommendations.find((item) => topicsRelate(item.topic, topic))
+  return rec?.difficulty ?? difficultyFromCandidateLevel(level)
 }
 
 export function PreparationPage() {
-  const { account } = useSession()
-  const saved = readSavedPreparation()
-  const [input, setInput] = useState<PreparationInput>(
-    saved?.input ?? {
-      targetRole: '',
-      experienceLevel: '',
-      skills: [],
-      interviewType: '',
-      resumeText: '',
-    },
-  )
+  const { account, user } = useSession()
+  const userId = user?.id ?? ''
+
+  const [input, setInput] = useState<PreparationInput>({
+    targetRole: '',
+    experienceLevel: '',
+    skills: [],
+    interviewType: '',
+    resumeText: '',
+  })
   const [skillDraft, setSkillDraft] = useState('')
-  const [result, setResult] = useState<PreparationResult | null>(saved?.result ?? null)
-  const [resultHash, setResultHash] = useState(saved?.inputHash ?? '')
+  const [plan, setPlan] = useState<SavedPlan | null>(null)
+  const [otherPlans, setOtherPlans] = useState<SavedPlan[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [preparationConsent, setPreparationConsent] = useState(false)
-  const [prefilled, setPrefilled] = useState(Boolean(saved))
-  const [checklist, setChecklist] = useState<string[]>(() => readChecklist())
-  const [checked, setChecked] = useState<string[]>([])
+  const [prefilled, setPrefilled] = useState(false)
+  const [performance, setPerformance] = useState<PracticePerformance | null>(null)
+  const [learning, setLearning] = useState<string | null>(null)
+  const [detailBusy, setDetailBusy] = useState<string | null>(null)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [showWeakOnly, setShowWeakOnly] = useState(false)
   const submittingRef = useRef(false)
+  const loadedFor = useRef('')
 
-  const readiness = prepReadinessPercent(input)
-  const displayResult = useMemo(
-    () => (result ? withAlignedPriorityReasons(result, input) : null),
-    [result, input],
-  )
-  const studyPlan = useMemo(
-    () => buildStudyPlan(displayResult?.priorityTopics ?? []),
-    [displayResult?.priorityTopics],
-  )
+  useEffect(() => {
+    if (!userId || loadedFor.current === userId) return
+    loadedFor.current = userId
+    const active = readActivePlan(userId)
+    setOtherPlans(listPlans(userId))
+    if (active) {
+      setPlan(active)
+      setInput(active.input)
+      setPrefilled(true)
+    }
+  }, [userId])
 
   useEffect(() => {
     if (prefilled || !account) return
@@ -231,127 +144,224 @@ export function PreparationPage() {
   }, [account, prefilled])
 
   useEffect(() => {
-    if (!result) return
-    const next = checklistFromResult(result)
-    setChecklist(next)
-    writeChecklist(next)
-    setChecked([])
-  }, [resultHash, result])
+    if (!userId) return
+    let cancelled = false
+    void Promise.all([listPracticeSessions().catch(() => []), getPracticeProgress().catch(() => null)])
+      .then(([sessions, progress]) => {
+        if (cancelled) return
+        const drills = createDrillSessionStore(userId)
+          .list()
+          .flatMap((session) =>
+            Object.values(session.feedback).map((feedback) => ({
+              topic: session.identity.topic || session.identity.skill,
+              score: feedback.score,
+            })),
+          )
+          .filter((drill) => Number.isFinite(drill.score))
+        setPerformance(
+          buildPracticePerformance(sessions, progress ? { strengths: progress.strengths, topicsToReview: progress.topicsToReview } : null, drills),
+        )
+      })
+      .catch(() => {
+        /* recommendations fall back to the plan alone */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [userId])
 
-  function toggleChecklistItem(item: string) {
-    setChecked((current) => (current.includes(item) ? current.filter((entry) => entry !== item) : [...current, item]))
+  const result = plan?.result ?? null
+  const settings = plan?.settings ?? DEFAULT_STUDY_SETTINGS
+  const done = useMemo(() => new Set(plan?.completed ?? []), [plan?.completed])
+  const tasks = useMemo(() => (result ? planTasks(result.topics) : []), [result])
+  const schedule = useMemo(() => buildSchedule(tasks, done, settings), [tasks, done, settings])
+  const totalMinutes = tasks.reduce((sum, task) => sum + task.minutes, 0)
+  const doneCount = tasks.filter((task) => done.has(task.id)).length
+  const progressPercent = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0
+
+  const weakAreas = useMemo(
+    () => (result ? weakAreasForPlan(result.topics, performance) : []),
+    [result, performance],
+  )
+  const briefChanged = Boolean(
+    plan &&
+      (plan.input.targetRole !== input.targetRole.trim() ||
+        plan.input.experienceLevel !== input.experienceLevel ||
+        plan.input.interviewType !== input.interviewType ||
+        plan.input.skills.join('\u0001') !== input.skills.join('\u0001') ||
+        input.resumeText.trim().length > 0),
+  )
+
+  const blocker = preparationBlocker(input, preparationConsent)
+  const hasBackground = backgroundConsentRequired(input)
+
+  function persist(next: SavedPlan) {
+    setPlan(next)
+    if (userId) {
+      savePlan(userId, next)
+      setOtherPlans(listPlans(userId))
+    }
   }
 
   function addSkills(values: string[]) {
     if (values.length === 0 || input.skills.length >= 12) return
-    const next = uniqueCandidateSkillWording([...input.skills, ...values]).slice(0, 12)
-    setInput({ ...input, skills: next })
+    setInput({ ...input, skills: uniqueCandidateSkillWording([...input.skills, ...values]).slice(0, 12) })
     setSkillDraft('')
+  }
+
+  function setBackground(text: string) {
+    if (!text.trim()) setPreparationConsent(false)
+    setInput({ ...input, resumeText: text.slice(0, 8000) })
   }
 
   async function generate(event?: FormEvent) {
     event?.preventDefault()
     if (busy || submittingRef.current || preparationBlocker(input, preparationConsent)) return
-    const hash = preparationInputHash(input)
     submittingRef.current = true
     setBusy(true)
     setError(null)
-    const outcome = await requestPreparationAssist(input, hash, preparationConsent)
+    const outcome = await requestPreparationAssist(input, preparationConsent, performance)
     submittingRef.current = false
     setBusy(false)
     if (!outcome.ok) {
       setError(outcome.reason === 'consent_required' ? CONSENT_NEEDED : UNAVAILABLE)
       return
     }
-    const next = outcome.result
-    setResult(next)
-    setResultHash(hash)
-    writeSavedPreparation({
-      version: 1,
-      inputHash: hash,
-      input,
-      result: next,
-      generatedAt: new Date().toISOString(),
+    const now = new Date().toISOString()
+    const storedInput: PreparationInput = {
+      targetRole: input.targetRole.trim(),
+      experienceLevel: input.experienceLevel,
+      skills: input.skills,
+      interviewType: input.interviewType,
+      resumeText: '',
+    }
+    persist({
+      version: 2,
+      planId: newPlanId(),
+      input: storedInput,
+      result: outcome.result,
+      generatedAt: now,
+      lastOpenedAt: now,
+      completed: [],
+      settings: plan?.settings ?? DEFAULT_STUDY_SETTINGS,
+      details: {},
+    })
+    setLearning(null)
+    setShowWeakOnly(false)
+    window.requestAnimationFrame(() => document.getElementById('prep-dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+
+  function resume(planId: string) {
+    if (!userId) return
+    const opened = openPlan(userId, planId)
+    if (!opened) return
+    setPlan(opened)
+    setInput(opened.input)
+    setOtherPlans(listPlans(userId))
+    setError(null)
+    setLearning(null)
+    window.requestAnimationFrame(() => document.getElementById('prep-dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+
+  function discardPlan() {
+    if (plan && userId) deletePlan(userId, plan.planId)
+    setPlan(null)
+    setOtherPlans(userId ? listPlans(userId) : [])
+    setLearning(null)
+  }
+
+  function setSettings(patch: Partial<StudySettings>) {
+    if (!plan) return
+    persist({ ...plan, settings: { ...plan.settings, ...patch } })
+  }
+
+  function toggleTasks(ids: string[], complete: boolean) {
+    if (!plan) return
+    const next = new Set(plan.completed)
+    for (const id of ids) {
+      if (complete) next.add(id)
+      else next.delete(id)
+    }
+    persist({ ...plan, completed: [...next] })
+  }
+
+  async function learnTopic(topic: PreparationTopic) {
+    if (!plan) return
+    setLearning(topic.topic)
+    setDetailError(null)
+    if (plan.details[topic.topic]) return
+    setDetailBusy(topic.topic)
+    const detail = await requestPreparationTopic(plan.input, topic)
+    setDetailBusy(null)
+    if (!detail) {
+      setDetailError(`We couldn't load the study guide for ${topic.topic}. Please try again.`)
+      return
+    }
+    setPlan((current) => {
+      if (!current || current.planId !== plan.planId) return current
+      const next = { ...current, details: { ...current.details, [topic.topic]: detail } }
+      if (userId) savePlan(userId, next)
+      return next
     })
   }
 
-  function clearAll() {
-    clearSavedPreparation()
-    setResult(null)
-    setResultHash('')
-    setError(null)
-    setChecked([])
-  }
+  const visibleTopics = result
+    ? showWeakOnly
+      ? result.topics.filter((topic) => weakAreas.some((area) => area.topic === topic.topic))
+      : result.topics
+    : []
 
-  const blocker = preparationBlocker(input, preparationConsent)
-  const hasBackground = backgroundConsentRequired(input)
-
-  function setBackground(text: string) {
-    // Clearing the background withdraws consent; adding text again asks again.
-    if (!text.trim()) setPreparationConsent(false)
-    setInput({ ...input, resumeText: text.slice(0, 8000) })
-  }
-  const stale = Boolean(result && resultHash && resultHash !== preparationInputHash(input))
-  const checklistDone = checklist.length > 0 ? Math.round((checked.length / checklist.length) * 100) : 0
+  const findSkills = result
+    ? [...new Set([...plan!.input.skills, ...result.topics.filter((topic) => topic.source === 'skill').map((topic) => topic.topic)])]
+    : input.skills
 
   return (
     <div className="prep-studio relative isolate overflow-hidden pb-16">
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[32rem] bg-gradient-to-b from-emerald-50/95 via-teal-50/50 to-cyan-50/15"
-        aria-hidden
-      />
-      <div className="prep-orb prep-orb-a pointer-events-none absolute -left-24 top-8 h-56 w-56 rounded-full bg-emerald-300/35 blur-3xl" aria-hidden />
-      <div className="prep-orb prep-orb-b pointer-events-none absolute -right-16 top-24 h-48 w-48 rounded-full bg-teal-200/40 blur-3xl" aria-hidden />
-      <div
-        className="prep-orb prep-orb-c pointer-events-none absolute right-1/4 top-4 h-36 w-36 rounded-full bg-cyan-200/30 blur-3xl"
-        aria-hidden
-      />
+      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[28rem] bg-gradient-to-b from-emerald-50/95 via-teal-50/40 to-transparent" aria-hidden />
 
-      <section className="mx-auto max-w-6xl px-4 pt-10 sm:px-6 prep-enter">
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <section className="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">
             <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-emerald-800">
-              <BookOpen className="h-4 w-4" aria-hidden />
-              Study studio
+              <Compass className="h-4 w-4" aria-hidden />
+              Preparation coach
             </p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-navy-950 sm:text-4xl">Plan before you practice</h1>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-navy-950 sm:text-4xl">Your interview preparation roadmap</h1>
             <p className="mt-3 text-sm leading-6 text-slate-600 sm:text-base">
-              Build a focused study map from your role, level, and background. This page plans and prioritizes; it does not run a mock
-              interview. When you are ready to be questioned, switch to{' '}
-              <Link to="/candidate/practice" className="font-medium text-emerald-800 underline decoration-emerald-300 underline-offset-2">
-                AI Practice
-              </Link>
-              .
+              Generate a plan from your role, level, round and skills. Study each topic, practice it, then test yourself in an AI Interview.
+              Progress is saved on this device for your account.
             </p>
           </div>
-          <div className="prep-readiness-card prep-readiness-shine flex items-center gap-4 rounded-2xl border border-emerald-200/70 bg-gradient-to-br from-white/95 to-emerald-50/40 px-5 py-4 shadow-sm backdrop-blur-sm">
-            <ReadinessRing percent={readiness} />
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Brief completeness</p>
-              <p className="text-lg font-semibold text-navy-950">{readiness}%</p>
-              <p className="text-xs text-slate-500">Role, skills, and context for better suggestions</p>
+          {plan ? (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => document.getElementById('prep-brief')?.scrollIntoView({ behavior: 'smooth' })}>
+                Edit brief
+              </Button>
+              <Button type="button" size="sm" disabled={busy || Boolean(blocker)} onClick={() => void generate()}>
+                <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} aria-hidden />
+                Regenerate plan
+              </Button>
             </div>
-          </div>
+          ) : null}
         </div>
       </section>
 
-      <FadeIn className="mx-auto mt-10 grid max-w-6xl gap-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_17.5rem]" stagger>
+      <section id="prep-brief" className="mx-auto mt-8 max-w-6xl px-4 sm:px-6">
         <form
-          className="prep-panel prep-panel-glow space-y-6 rounded-2xl border border-emerald-200/60 bg-white/95 p-5 shadow-sm sm:p-8"
+          className="space-y-5 rounded-2xl border border-emerald-200/60 bg-white/95 p-5 shadow-sm sm:p-7"
           onSubmit={(event) => void generate(event)}
         >
           <div className="flex items-center gap-2 text-sm font-semibold text-navy-950">
-            <Compass className="h-4 w-4 text-emerald-700" aria-hidden />
-            Your interview brief
+            <Target className="h-4 w-4 text-emerald-700" aria-hidden />
+            Interview brief
           </div>
-
-          <div className="prep-brief-fields grid gap-5 rounded-xl border border-emerald-100/60 bg-gradient-to-br from-emerald-50/40 to-teal-50/20 p-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <FieldLabel htmlFor="prep-role">Target role</FieldLabel>
               <TextInput
                 id="prep-role"
                 list="prep-role-options"
-                placeholder="Software Engineer, Product Manager…"
+                placeholder="Software Engineer, Staff Nurse…"
                 value={input.targetRole}
                 onChange={(event) => setInput({ ...input, targetRole: event.target.value })}
               />
@@ -363,11 +373,7 @@ export function PreparationPage() {
             </div>
             <div>
               <FieldLabel htmlFor="prep-level">Experience level</FieldLabel>
-              <SelectInput
-                id="prep-level"
-                value={input.experienceLevel}
-                onChange={(event) => setInput({ ...input, experienceLevel: event.target.value })}
-              >
+              <SelectInput id="prep-level" value={input.experienceLevel} onChange={(event) => setInput({ ...input, experienceLevel: event.target.value })}>
                 <option value="">From profile or select</option>
                 {CANDIDATE_LEVELS.map((level) => (
                   <option key={level} value={level}>
@@ -378,11 +384,7 @@ export function PreparationPage() {
             </div>
             <div>
               <FieldLabel htmlFor="prep-round">Interview round</FieldLabel>
-              <SelectInput
-                id="prep-round"
-                value={input.interviewType}
-                onChange={(event) => setInput({ ...input, interviewType: event.target.value })}
-              >
+              <SelectInput id="prep-round" value={input.interviewType} onChange={(event) => setInput({ ...input, interviewType: event.target.value })}>
                 <option value="">Any / not sure yet</option>
                 {INTERVIEW_TYPES.map((type) => (
                   <option key={type} value={type}>
@@ -402,22 +404,14 @@ export function PreparationPage() {
               selected={input.skills}
               onAdd={addSkills}
               max={12}
-              placeholder="Python, FastAPI, System Design"
+              placeholder="Python, SQL, Patient Care"
             />
             <div className="mt-3 flex flex-wrap gap-2">
-              {input.skills.length === 0 ? (
-                <p className="text-sm text-slate-500">Add skills or paste background text below.</p>
-              ) : (
-                input.skills.map((skill) => (
-                  <Chip
-                    key={skill}
-                    active
-                    onClick={() => setInput({ ...input, skills: input.skills.filter((item) => item !== skill) })}
-                  >
-                    {skill} ×
-                  </Chip>
-                ))
-              )}
+              {input.skills.map((skill) => (
+                <Chip key={skill} active onClick={() => setInput({ ...input, skills: input.skills.filter((item) => item !== skill) })}>
+                  {skill} ×
+                </Chip>
+              ))}
             </div>
           </div>
 
@@ -425,22 +419,22 @@ export function PreparationPage() {
             <FieldLabel htmlFor="prep-resume">Resume / background (optional)</FieldLabel>
             <TextArea
               id="prep-resume"
-              className="min-h-40"
+              className="min-h-32"
               value={input.resumeText}
               onChange={(event) => setBackground(event.target.value)}
               placeholder="Paste relevant experience, projects, or skills. Leave empty to plan from your role and skills only."
             />
-            <p className="mt-1 text-xs text-slate-500">{input.resumeText.trim().length}/8000 · Not stored as a public document.</p>
           </div>
 
           <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3 text-xs leading-5 text-slate-600" data-testid="prep-ai-sharing">
             <p className="font-semibold text-navy-950">What is shared with AI</p>
             <p className="mt-1">
-              Generating sends your target role, experience level, interview round and skills to our AI provider to build this plan.{' '}
-              {hasBackground
-                ? 'Your background text is sent only if you agree below.'
-                : 'No background text is sent because the field is empty.'}{' '}
-              Nothing is saved to your public profile.{' '}
+              Generating sends your target role, experience level, interview round and skills to our AI provider.{' '}
+              {hasBackground ? 'Your background text is sent only if you agree below.' : 'No background text is sent because the field is empty.'}{' '}
+              {hasPracticePerformance(performance)
+                ? 'Recent AI Practice scores and feedback topics are also sent so the plan can target weak areas. '
+                : ''}
+              Opening a study guide sends the topic name and your role, level, round and skills. Nothing is saved to your public profile.{' '}
               <Link to="/privacy" className="underline">
                 Privacy Policy
               </Link>
@@ -459,237 +453,386 @@ export function PreparationPage() {
             </p>
           ) : null}
           {error ? <p className="text-sm text-red-700">{error}</p> : null}
-          {stale ? <p className="text-sm text-amber-800">Your brief changed. Regenerate to refresh the study plan.</p> : null}
+          {briefChanged && plan ? (
+            <p className="text-sm text-amber-800">Your brief changed since this plan was generated. Regenerate to refresh the roadmap.</p>
+          ) : null}
 
-          <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
-            {result ? (
-              <Button type="button" variant="outline" onClick={clearAll}>
-                Clear suggestions
-              </Button>
-            ) : null}
-            <Button type="submit" disabled={Boolean(blocker) || busy} className="prep-generate-glow">
-              {busy ? (
-                <span className="inline-flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 prep-spin-slow" aria-hidden />
-                  Building your plan…
-                </span>
-              ) : result ? (
-                'Regenerate study plan'
-              ) : (
-                'Generate study plan'
-              )}
+          <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            {otherPlans.length > 0 ? (
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                Resume
+                <select
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm text-navy-950"
+                  value={plan?.planId ?? ''}
+                  onChange={(event) => resume(event.target.value)}
+                >
+                  <option value="" disabled>
+                    A saved plan
+                  </option>
+                  {otherPlans.map((item) => (
+                    <option key={item.planId} value={item.planId}>
+                      {item.input.targetRole || item.input.skills[0] || 'Plan'} · {new Date(item.generatedAt).toLocaleDateString()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <span />
+            )}
+            <Button type="submit" disabled={Boolean(blocker) || busy}>
+              {busy ? 'Building your roadmap…' : plan ? 'Regenerate study plan' : 'Generate study plan'}
             </Button>
           </div>
         </form>
+      </section>
 
-        <aside className="prep-aside space-y-4">
-          <Card className="prep-aside-card border-emerald-100/80 bg-gradient-to-br from-white to-emerald-50/30 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Prep vs practice</p>
-            <ul className="mt-3 space-y-2 text-sm text-slate-600">
-              <li className="flex gap-2">
-                <Target className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden />
-                <span>
-                  <strong className="font-medium text-navy-950">Here:</strong> priorities, 3-day plan, checklists
-                </span>
-              </li>
-              <li className="flex gap-2">
-                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-coral-600" aria-hidden />
-                <span>
-                  <strong className="font-medium text-navy-950">AI Practice:</strong> live mocks, timed drills, scoring
-                </span>
-              </li>
-            </ul>
-            <div className="mt-4 space-y-2">
-              <Link to="/candidate/practice" className="block">
-                <Button variant="outline" fullWidth size="sm">
-                  Go to AI Practice
-                </Button>
-              </Link>
-              <Link to="/candidate/resources" className="block">
-                <Button variant="ghost" fullWidth size="sm" className="text-violet-800 hover:bg-violet-50">
-                  <span className="inline-flex items-center gap-2">
-                    <Library className="h-4 w-4" aria-hidden />
-                    Prep library →
-                  </span>
-                </Button>
-              </Link>
+      {!result || !plan ? (
+        <div className="mx-auto mt-8 max-w-6xl px-4 sm:px-6">
+          <EmptyState
+            title="No study plan yet"
+            body="Fill in your brief and generate a roadmap. Topics, timing and resources come from what you provide — nothing is invented as experience."
+          />
+        </div>
+      ) : (
+        <div id="prep-dashboard" className="mx-auto mt-8 max-w-6xl space-y-6 px-4 sm:px-6">
+          <Card className="p-5 sm:p-6">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+              <div className="max-w-2xl">
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Preparation overview</p>
+                <h2 className="mt-1 text-xl font-semibold text-navy-950">
+                  {plan.input.targetRole || 'Your interview'}
+                  {plan.input.interviewType ? ` · ${plan.input.interviewType}` : ''}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-700">{result.profileSummary}</p>
+                {result.alignment.status !== 'aligned' && result.alignment.note ? (
+                  <p className="mt-3 flex gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="prep-alignment">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                    <span>{result.alignment.note}</span>
+                  </p>
+                ) : null}
+                {result.uncoveredSkills.length > 0 ? (
+                  <p className="mt-2 text-sm text-slate-600">
+                    Selected skills not covered as their own topic: {result.uncoveredSkills.join(', ')}. Add them to practice from the topic
+                    cards if they still matter for this round.
+                  </p>
+                ) : null}
+              </div>
+              <div className="w-full max-w-xs rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
+                <div className="flex items-end justify-between">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Plan progress</p>
+                  <p className="text-2xl font-semibold text-navy-950">{progressPercent}%</p>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-white">
+                  <div className="h-full rounded-full bg-emerald-600 transition-[width]" style={{ width: `${progressPercent}%` }} />
+                </div>
+                <p className="mt-2 text-xs text-slate-600">
+                  {doneCount} of {tasks.length} tasks · {formatMinutes(schedule.remainingMinutes)} remaining of {formatMinutes(totalMinutes)}
+                </p>
+              </div>
             </div>
+
+            <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Daily study time</span>
+                <SelectInput
+                  id="prep-daily-minutes"
+                  value={String(settings.minutesPerDay)}
+                  onChange={(event) => setSettings({ minutesPerDay: Number(event.target.value) })}
+                >
+                  {STUDY_MINUTES_OPTIONS.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {`${formatMinutes(minutes)} / day`}
+                    </option>
+                  ))}
+                </SelectInput>
+              </label>
+              <label className="text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Interview date (optional)</span>
+                <TextInput
+                  type="date"
+                  min={toYmd(new Date())}
+                  value={settings.interviewDate}
+                  onChange={(event) => setSettings({ interviewDate: event.target.value })}
+                />
+              </label>
+              <div className="rounded-xl border border-slate-100 px-3 py-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule length</p>
+                <p className="mt-1 text-sm font-semibold text-navy-950" data-testid="prep-schedule-length">
+                  {schedule.days.length === 0 ? 'All tasks done' : `${schedule.days.length} day${schedule.days.length === 1 ? '' : 's'}`}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-100 px-3 py-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Topics</p>
+                <p className="mt-1 text-sm font-semibold text-navy-950">{result.topics.length} priority topics</p>
+              </div>
+            </div>
+            {schedule.deadlinePassed ? (
+              <p className="mt-3 text-sm text-amber-800">That interview date has passed or is today. Clear it or pick a future date to rebuild the schedule.</p>
+            ) : null}
+            {schedule.overflow.length > 0 ? (
+              <p className="mt-3 text-sm text-amber-800">
+                {schedule.overflow.length} lower-priority task{schedule.overflow.length === 1 ? '' : 's'} ({formatMinutes(schedule.overflow.reduce((sum, task) => sum + task.minutes, 0))}) do not fit before your interview. Increase daily time, or study them after the higher-priority work.
+              </p>
+            ) : null}
           </Card>
-          <Card className="prep-aside-card border-violet-100/70 bg-gradient-to-br from-white to-violet-50/25 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-violet-800">Study playbooks</p>
-            <p className="mt-2 text-sm leading-5 text-slate-600">
-              Guides and checklists ranked for your role. Open{' '}
-              <Link to="/candidate/resources" className="font-medium text-violet-900 underline decoration-violet-200">
-                Resources
-              </Link>{' '}
-              while you work through your plan.
-            </p>
-            <Link to="/candidate/resources" className="mt-3 block">
-              <Button variant="outline" fullWidth size="sm">
-                <span className="inline-flex items-center gap-2">
-                  <BookMarked className="h-4 w-4" aria-hidden />
-                  Browse resources
-                </span>
+
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => document.getElementById('prep-dashboard')?.scrollIntoView({ behavior: 'smooth' })}>
+              Resume plan
+            </Button>
+            <Button
+              type="button"
+              variant={showWeakOnly ? 'secondary' : 'outline'}
+              size="sm"
+              disabled={weakAreas.length === 0}
+              onClick={() => setShowWeakOnly((value) => !value)}
+            >
+              {showWeakOnly ? 'Show all topics' : `Review weak areas${weakAreas.length ? ` (${weakAreas.length})` : ''}`}
+            </Button>
+            <Link to={findInterviewersHref(findSkills)}>
+              <Button type="button" variant="outline" size="sm">
+                <Users className="h-4 w-4" aria-hidden />
+                Find interviewers
               </Button>
             </Link>
-          </Card>
-          {result ? (
-            <Card className="prep-aside-card border-emerald-100/80 bg-white/90 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Checklist</p>
-              <p className="mt-1 text-sm font-medium text-navy-950">{checklistDone}% done</p>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="h-full rounded-full bg-emerald-600 transition-[width] duration-500"
-                  style={{ width: `${checklistDone}%` }}
-                />
-              </div>
-              <ul className="mt-3 max-h-48 space-y-2 overflow-y-auto text-sm text-slate-700">
-                {checklist.map((item) => {
-                  const on = checked.includes(item)
+            <Button type="button" variant="ghost" size="sm" onClick={discardPlan}>
+              Remove this plan
+            </Button>
+          </div>
+
+          {weakAreas.length > 0 ? (
+            <div data-testid="prep-weak-areas">
+            <Card className="border-amber-100 p-5">
+              <h2 className="font-semibold text-navy-950">Weak areas from your practice</h2>
+              <ul className="mt-3 space-y-2">
+                {weakAreas.map((area) => {
+                  const topic = result.topics.find((item) => item.topic === area.topic)
                   return (
-                    <li key={item}>
-                      <label className="flex cursor-pointer items-start gap-2">
-                        <input
-                          type="checkbox"
-                          checked={on}
-                          onChange={() => toggleChecklistItem(item)}
-                          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-                        />
-                        <span className={on ? 'text-slate-500 line-through' : ''}>{item}</span>
-                      </label>
+                    <li key={area.topic} className="flex flex-col gap-2 rounded-lg border border-slate-100 p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-navy-950">{area.topic}</p>
+                        <p className="text-sm text-slate-600">{area.reason}</p>
+                      </div>
+                      {topic ? (
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={() => void learnTopic(topic)}>
+                            Learn
+                          </Button>
+                          <Link to={drillHref(topic, plan.input.skills, difficultyFor(result, topic.topic, plan.input.experienceLevel))}>
+                            <Button type="button" size="sm" variant="outline">
+                              Practice
+                            </Button>
+                          </Link>
+                        </div>
+                      ) : null}
                     </li>
                   )
                 })}
               </ul>
             </Card>
-          ) : null}
-        </aside>
-      </FadeIn>
+            </div>
+          ) : hasPracticePerformance(performance) ? (
+            <p className="text-sm text-slate-600">No weak areas in this plan from your recorded practice yet. Keep practicing to refine recommendations.</p>
+          ) : (
+            <p className="text-sm text-slate-600">Complete an AI Practice drill or interview to get recommendations based on your scores.</p>
+          )}
 
-      {!displayResult ? (
-        <div className="mx-auto mt-10 max-w-6xl px-4 sm:px-6 prep-fade-up">
-          <EmptyState
-            title="No study plan yet"
-            body="Fill in your brief and generate a plan. We only use what you provide, with no invented experience."
-          />
-        </div>
-      ) : (
-        <div className="prep-results mx-auto mt-10 max-w-6xl space-y-6 px-4 sm:px-6">
-          <Card className="prep-result-card border-emerald-100/80 p-5 sm:p-6">
-            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Profile brief</p>
-            <h2 className="mt-1 font-semibold text-navy-950">How you show up on paper</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-700">{displayResult.profileSummary}</p>
-          </Card>
-
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Card className="prep-result-card p-5 sm:p-6">
-              <h2 className="flex items-center gap-2 font-semibold text-navy-950">
-                <CalendarDays className="h-5 w-5 text-emerald-700" aria-hidden />
-                Suggested 3-day rhythm
-              </h2>
-              <p className="mt-1 text-sm text-slate-600">A lightweight schedule you can adjust to your calendar.</p>
-              <ol className="mt-4 space-y-4">
-                {studyPlan.map((day) => (
-                  <li
-                    key={day.label}
-                    className="prep-day-tile rounded-xl border border-emerald-100/80 bg-gradient-to-br from-emerald-50/30 to-white p-4"
-                  >
-                    <p className="text-sm font-semibold text-navy-950">{day.label}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">{day.focus}</p>
-                    <ul className="mt-2 flex flex-wrap gap-2">
-                      {day.topics.map((topic) => (
-                        <li key={`${day.label}-${topic}`}>
-                          <Link
-                            to={practiceHrefFromPreparation(input, displayResult, {
-                              topic,
-                              questionCount: 5,
-                              difficulty: 'intermediate',
-                            })}
-                            className="inline-flex"
-                          >
-                            <Badge tone="blue">{topic}</Badge>
-                          </Link>
+          <Card className="p-5 sm:p-6">
+            <h2 className="flex items-center gap-2 font-semibold text-navy-950">
+              <CalendarDays className="h-5 w-5 text-emerald-700" aria-hidden />
+              Daily roadmap
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Built from this plan&apos;s study times and your daily budget
+              {settings.interviewDate && !schedule.deadlinePassed ? ', finishing before your interview' : ''}. Completed tasks drop off the next days.
+            </p>
+            {schedule.days.length === 0 ? (
+              <p className="mt-4 text-sm text-slate-600">Every task in this plan is marked complete.</p>
+            ) : (
+              <ol className="mt-4 grid gap-3 md:grid-cols-2">
+                {schedule.days.map((day) => (
+                  <li key={day.date} className="rounded-xl border border-emerald-100 bg-gradient-to-br from-emerald-50/40 to-white p-4">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-sm font-semibold text-navy-950">{dayLabel(day.date, day.index)}</p>
+                      <p className="text-xs text-slate-500">{formatMinutes(day.minutes)}</p>
+                    </div>
+                    <ul className="mt-2 space-y-2">
+                      {day.tasks.map((task) => (
+                        <li key={task.id}>
+                          <TaskRow
+                            task={task}
+                            done={done.has(task.id)}
+                            onToggle={() => toggleTasks([task.id], !done.has(task.id))}
+                            interviewHref={
+                              task.kind === 'interview'
+                                ? mockInterviewHref(plan.input, task.topic.split(', '), difficultyFromCandidateLevel(plan.input.experienceLevel))
+                                : undefined
+                            }
+                          />
                         </li>
                       ))}
                     </ul>
                   </li>
                 ))}
               </ol>
-            </Card>
-
-            <Card className="prep-result-card p-5 sm:p-6">
-              <h2 className="font-semibold text-navy-950">Priority topics</h2>
-              {displayResult.priorityTopics.length === 0 ? (
-                <p className="mt-2 text-sm text-slate-600">No priority topics returned for this input.</p>
-              ) : (
-                <ol className="mt-3 space-y-3">
-                  {displayResult.priorityTopics.map((item, index) => (
-                    <li key={item.topic} className="rounded-lg border border-slate-100 p-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-navy-950">
-                          {index + 1}. {item.topic}
-                        </span>
-                        <Badge tone={priorityTone(item.priority)}>{item.priority}</Badge>
-                      </div>
-                      <p className="mt-1 text-sm text-slate-600">{item.reason}</p>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </Card>
-          </div>
-
-          <Card className="prep-result-card p-5 sm:p-6">
-            <h2 className="font-semibold text-navy-950">Interview focus</h2>
-            {displayResult.interviewFocusAreas.length === 0 ? (
-              <p className="mt-2 text-sm text-slate-600">No focus areas returned.</p>
-            ) : (
-              <ul className="mt-3 flex flex-wrap gap-2">
-                {displayResult.interviewFocusAreas.map((item) => (
-                  <li key={item}>
-                    <Badge tone="violet">{item}</Badge>
-                  </li>
-                ))}
-              </ul>
             )}
           </Card>
 
-          <Card className="prep-result-card border-coral-100/60 bg-gradient-to-br from-white to-orange-50/30 p-5 sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <h2 className="font-semibold text-navy-950">Ready to be questioned?</h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Jump into AI Practice with topics pre-filled from this plan. Sessions start only when you choose.
-                </p>
-              </div>
-              <Link to={practiceHrefFromPreparation(input, displayResult)} className="shrink-0">
-                <Button>Start AI Practice with these topics</Button>
-              </Link>
-            </div>
-            {displayResult.practiceRecommendations.length === 0 ? (
-              <p className="mt-4 text-sm text-slate-600">No practice recommendations returned.</p>
-            ) : (
-              <ul className="mt-4 space-y-3">
-                {displayResult.practiceRecommendations.map((item) => (
-                  <li
-                    key={item.topic}
-                    className="flex flex-col gap-2 rounded-lg border border-white/80 bg-white/70 p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
+          <div className="space-y-4">
+            <h2 className="font-semibold text-navy-950">{showWeakOnly ? 'Weak topics' : 'Priority topics'}</h2>
+            {visibleTopics.map((topic, index) => {
+              const ids = topicTaskIds(topic)
+              const complete = ids.length > 0 && ids.every((id) => done.has(id))
+              const doneSubs = ids.filter((id) => done.has(id)).length
+              const difficulty = difficultyFor(result, topic.topic, plan.input.experienceLevel)
+              const open = learning === topic.topic
+              return (
+                <div key={topic.topic} data-testid="prep-topic-card">
+                <Card className="p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="font-medium text-navy-950">{item.topic}</p>
-                      <p className="text-sm text-slate-600">
-                        {item.questionCount} questions · {item.difficulty}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-navy-950">
+                          {index + 1}. {topic.topic}
+                        </h3>
+                        <Badge tone={priorityTone(topic.priority)}>{topic.priority}</Badge>
+                        <Badge tone="slate">{SOURCE_LABEL[topic.source]}</Badge>
+                        {complete ? <Badge tone="green">Completed</Badge> : null}
+                      </div>
+                      <p className="mt-2 text-sm leading-6 text-slate-700">{topic.why}</p>
+                      {topic.overview ? <p className="mt-1 text-sm leading-6 text-slate-600">{topic.overview}</p> : null}
+                      {topic.performanceNote ? <p className="mt-2 text-sm text-amber-900">{topic.performanceNote}</p> : null}
                     </div>
-                    <Link to={practiceHrefFromPreparation(input, displayResult, item)}>
-                      <Button size="sm" variant="outline">
-                        Practice this topic
+                    <p className="text-xs font-medium text-slate-500">
+                      {formatMinutes(topic.estimatedMinutes)} · {doneSubs}/{ids.length} subtopics
+                    </p>
+                  </div>
+
+                  <ul className="mt-3 space-y-2">
+                    {topic.subtopics.map((sub) => {
+                      const id = taskId(topic.topic, sub.name)
+                      const checked = done.has(id)
+                      return (
+                        <li key={id} className="rounded-lg border border-slate-100 px-3 py-2">
+                          <label className="flex cursor-pointer items-start gap-2">
+                            <input
+                              type="checkbox"
+                              className="mt-1 h-4 w-4 rounded border-slate-300 text-emerald-700"
+                              checked={checked}
+                              onChange={() => toggleTasks([id], !checked)}
+                            />
+                            <span>
+                              <span className={cn('text-sm font-medium text-navy-950', checked && 'text-slate-500 line-through')}>{sub.name}</span>
+                              <span className="mt-0.5 block text-sm text-slate-600">{sub.objective}</span>
+                              <span className="text-xs text-slate-500">
+                                {formatMinutes(sub.minutes)} · {sub.kind === 'practice' ? 'Hands-on' : 'Learn'}
+                              </span>
+                            </span>
+                          </label>
+                        </li>
+                      )
+                    })}
+                  </ul>
+
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => void learnTopic(topic)}>
+                      <BookOpen className="h-4 w-4" aria-hidden />
+                      Learn Topic
+                    </Button>
+                    <Link to={drillHref(topic, plan.input.skills, difficulty)}>
+                      <Button type="button" size="sm" variant="outline">
+                        <Sparkles className="h-4 w-4" aria-hidden />
+                        Practice Topic
                       </Button>
                     </Link>
-                  </li>
-                ))}
+                    <Link to={mockInterviewHref(plan.input, [topic.topic], difficulty)}>
+                      <Button type="button" size="sm" variant="outline">
+                        <MessageSquare className="h-4 w-4" aria-hidden />
+                        AI Interview
+                      </Button>
+                    </Link>
+                    <Button type="button" size="sm" variant={complete ? 'ghost' : 'secondary'} onClick={() => toggleTasks(ids, !complete)}>
+                      {complete ? 'Mark as incomplete' : 'Mark as Completed'}
+                    </Button>
+                  </div>
+
+                  {open ? (
+                    <TopicGuide
+                      topic={topic}
+                      detail={plan.details[topic.topic]}
+                      busy={detailBusy === topic.topic}
+                      error={detailError}
+                      onRetry={() => void learnTopic(topic)}
+                      onClose={() => setLearning(null)}
+                    />
+                  ) : null}
+                </Card>
+                </div>
+              )
+            })}
+          </div>
+
+          <Card className="p-5 sm:p-6">
+            <h2 className="font-semibold text-navy-950">Interview focus and common questions</h2>
+            <ul className="mt-3 space-y-3">
+              {result.focusAreas.map((area) => (
+                <li key={topicKey(area.area)} className="rounded-lg border border-slate-100 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-navy-950">{area.area}</p>
+                    {area.source === 'performance' ? <Badge tone="violet">From your practice</Badge> : null}
+                  </div>
+                  {area.why ? <p className="mt-1 text-sm text-slate-600">{area.why}</p> : null}
+                  {area.sampleQuestion ? <p className="mt-2 text-sm text-navy-950">“{area.sampleQuestion}”</p> : null}
+                </li>
+              ))}
+            </ul>
+          </Card>
+
+          {result.practiceRecommendations.length > 0 ? (
+            <Card className="p-5 sm:p-6">
+              <h2 className="font-semibold text-navy-950">Recommended practice</h2>
+              <ul className="mt-3 space-y-3">
+                {result.practiceRecommendations.map((item) => {
+                  const topic = result.topics.find((entry) => topicsRelate(entry.topic, item.topic))
+                  return (
+                    <li key={item.topic} className="flex flex-col gap-2 rounded-lg border border-slate-100 p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="font-medium text-navy-950">{item.topic}</p>
+                        <p className="text-sm text-slate-600">
+                          {item.questionCount} questions · {item.difficulty}
+                          {item.reason ? ` · ${item.reason}` : ''}
+                        </p>
+                      </div>
+                      {topic ? (
+                        <Link to={drillHref(topic, plan.input.skills, item.difficulty)}>
+                          <Button type="button" size="sm" variant="outline">
+                            Practice this topic
+                          </Button>
+                        </Link>
+                      ) : null}
+                    </li>
+                  )
+                })}
               </ul>
-            )}
+            </Card>
+          ) : null}
+
+          <Card className="border-coral-100/60 bg-gradient-to-br from-white to-orange-50/30 p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="font-semibold text-navy-950">Ready for a full mock?</h2>
+                <p className="mt-1 text-sm text-slate-600">Starts an AI Interview with this plan&apos;s role, round and priority topics.</p>
+              </div>
+              <Link
+                to={mockInterviewHref(
+                  plan.input,
+                  result.topics.filter((topic) => topic.priority === 'high').map((topic) => topic.topic),
+                  difficultyFromCandidateLevel(plan.input.experienceLevel),
+                )}
+              >
+                <Button type="button">Start AI Interview</Button>
+              </Link>
+            </div>
           </Card>
         </div>
       )}
@@ -697,42 +840,128 @@ export function PreparationPage() {
   )
 }
 
-function ReadinessRing({ percent }: { percent: number }) {
-  const r = 36
-  const c = 2 * Math.PI * r
-  const offset = c - (percent / 100) * c
+function TaskRow({
+  task,
+  done,
+  onToggle,
+  interviewHref,
+}: {
+  task: ScheduleTask
+  done: boolean
+  onToggle: () => void
+  interviewHref?: string
+}) {
   return (
-    <svg width="88" height="88" viewBox="0 0 88 88" className="prep-ring shrink-0" aria-hidden>
-      <circle cx="44" cy="44" r={r} fill="none" stroke="rgb(226 232 240)" strokeWidth="8" />
-      <circle
-        cx="44"
-        cy="44"
-        r={r}
-        fill="none"
-        stroke="rgb(5 150 105)"
-        strokeWidth="8"
-        strokeLinecap="round"
-        strokeDasharray={c}
-        strokeDashoffset={offset}
-        transform="rotate(-90 44 44)"
-        className="prep-ring-progress"
-      />
-      <text x="44" y="48" textAnchor="middle" className="fill-navy-950 text-[13px] font-semibold">
-        {percent}
-      </text>
-    </svg>
+    <div className="flex items-start gap-2">
+      <button type="button" onClick={onToggle} className="mt-0.5 text-emerald-700" aria-label={done ? `Mark ${task.subtopic} incomplete` : `Mark ${task.subtopic} complete`}>
+        {done ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : <Circle className="h-4 w-4" aria-hidden />}
+      </button>
+      <div className="min-w-0 flex-1">
+        <p className={cn('text-sm text-navy-950', done && 'text-slate-500 line-through')}>{task.subtopic}</p>
+        <p className="text-xs text-slate-500">
+          {task.topic} · {formatMinutes(task.minutes)}
+        </p>
+      </div>
+      {interviewHref ? (
+        <Link to={interviewHref} className="shrink-0 text-xs font-semibold text-violet-800 underline">
+          Start
+        </Link>
+      ) : null}
+    </div>
   )
 }
 
-function FadeIn({
-  className,
-  children,
-  stagger,
+function TopicGuide({
+  topic,
+  detail,
+  busy,
+  error,
+  onRetry,
+  onClose,
 }: {
-  className?: string
-  children: ReactNode
-  stagger?: boolean
+  topic: PreparationTopic
+  detail: PreparationTopicDetail | undefined
+  busy: boolean
+  error: string | null
+  onRetry: () => void
+  onClose: () => void
 }) {
-  const cls = [className, stagger ? 'prep-stagger' : 'prep-fade-up'].filter(Boolean).join(' ')
-  return <div className={cls}>{children}</div>
+  return (
+    <div className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50/30 p-4" data-testid="prep-topic-guide">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-semibold text-navy-950">Study guide · {topic.topic}</h4>
+        <button type="button" className="text-sm font-medium text-slate-600" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {busy ? <p className="mt-3 text-sm text-slate-600">Writing explanations and checking resource links…</p> : null}
+      {error ? (
+        <div className="mt-3">
+          <p className="text-sm text-red-700">{error}</p>
+          <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
+      {detail ? (
+        <div className="mt-3 space-y-4">
+          {detail.overview ? <p className="text-sm leading-6 text-slate-700">{detail.overview}</p> : null}
+          {detail.subtopics.map((sub) => (
+            <div key={sub.name}>
+              <p className="text-sm font-semibold text-navy-950">{sub.name}</p>
+              <p className="mt-1 text-sm leading-6 text-slate-700">{sub.explanation}</p>
+              {sub.example ? (
+                <pre className="mt-2 overflow-x-auto rounded-lg bg-white p-3 text-xs leading-5 text-slate-800 whitespace-pre-wrap">{sub.example}</pre>
+              ) : null}
+              {sub.pitfalls.length > 0 ? (
+                <ul className="mt-2 list-disc pl-5 text-sm text-slate-600">
+                  {sub.pitfalls.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {sub.checkQuestion ? <p className="mt-2 text-sm text-navy-950">Check yourself: {sub.checkQuestion}</p> : null}
+            </div>
+          ))}
+          {detail.keyTakeaways.length > 0 ? (
+            <div>
+              <p className="text-sm font-semibold text-navy-950">Key takeaways</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-slate-700">
+                {detail.keyTakeaways.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div>
+            <p className="flex items-center gap-2 text-sm font-semibold text-navy-950">
+              <Library className="h-4 w-4" aria-hidden />
+              Learning resources
+            </p>
+            {detail.resources.length > 0 ? (
+              <ul className="mt-2 space-y-1">
+                {detail.resources.map((resource) => (
+                  <li key={resource.url}>
+                    <a href={resource.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-violet-800 underline">
+                      {resource.title}
+                      <span className="font-normal text-slate-500">({resource.host})</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-sm text-slate-600">
+                No external link passed our live check for this topic.{' '}
+                <Link to={resourcesHref(topic.topic)} className="font-medium text-violet-800 underline">
+                  Search the prep library
+                </Link>
+                .
+              </p>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
 }
